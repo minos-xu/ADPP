@@ -1,0 +1,14 @@
+# Reuse the official PostgreSQL service without loading the frontend/proxy stack.
+name: ai-document-processing-platform-phase1
+
+services:
+  db:
+    extends:
+      file: compose.yml
+      service: db
+    restart: "no"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+volumes:
+  app-db-data:

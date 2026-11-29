@@ -1,0 +1,156 @@
+import logging
+from dataclasses import dataclass
+from uuid import UUID
+
+from billiard.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
+from sqlmodel import Session
+
+from app.core.celery_app import (
+    PROCESS_DOCUMENT_TASK,
+    celery_app,
+    publish_processing_task,
+)
+from app.core.config import settings
+from app.core.db import engine
+from app.document_crud import lock_processing_pair
+from app.document_schemas import ProcessingResult
+from app.models import ProcessingStatus
+from app.services.documents import DocumentError, storage_path
+from app.services.llm import LLMError, TransientLLMError, summarize_document
+from app.services.parsing import parse_document
+from app.services.processing import (
+    BROKER_FAILURE,
+    PUBLISH_ERRORS,
+    set_processing_state,
+    transition_task,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class WorkInput:
+    storage_key: str
+    content_type: str
+    celery_id: UUID
+
+
+def claim_document(task_id: UUID, attempt: int) -> WorkInput | None:
+    with Session(engine) as session:
+        pair = lock_processing_pair(session, task_id)
+        if pair is None:
+            return None
+        document, task = pair
+        if task.status != ProcessingStatus.PENDING or task.retry_count != attempt:
+            return None
+
+        work = WorkInput(
+            document.storage_key, document.content_type, task.celery_task_id
+        )
+        set_processing_state(document, task, ProcessingStatus.RUNNING)
+        session.commit()
+        return work
+
+
+def _finish(
+    task_id: UUID,
+    attempt: int,
+    status: ProcessingStatus,
+    *,
+    error: str | None = None,
+    result: dict[str, object] | None = None,
+) -> None:
+    with Session(engine) as session:
+        transition_task(
+            session,
+            task_id,
+            attempt=attempt,
+            expected=ProcessingStatus.RUNNING,
+            status=status,
+            error=error,
+            result=result,
+        )
+
+
+def _schedule_retry(task_id: UUID, work: WorkInput, attempt: int, error: str) -> None:
+    if attempt >= settings.PROCESSING_MAX_RETRIES:
+        _finish(task_id, attempt, ProcessingStatus.FAILED, error=error)
+        return
+
+    with Session(engine) as session:
+        changed = transition_task(
+            session,
+            task_id,
+            attempt=attempt,
+            expected=ProcessingStatus.RUNNING,
+            status=ProcessingStatus.PENDING,
+            error=error,
+        )
+    if not changed:
+        return
+
+    next_attempt = attempt + 1
+    try:
+        publish_processing_task(
+            task_id, work.celery_id, attempt=next_attempt, countdown=2**next_attempt
+        )
+    except PUBLISH_ERRORS:
+        logger.warning("Could not schedule retry for task %s", task_id)
+        with Session(engine) as session:
+            transition_task(
+                session,
+                task_id,
+                attempt=next_attempt,
+                expected=ProcessingStatus.PENDING,
+                status=ProcessingStatus.FAILED,
+                error=BROKER_FAILURE,
+            )
+
+
+def process_document(task_id: str, attempt: int = 0) -> None:
+    identifier = UUID(task_id)
+    work = claim_document(identifier, attempt)
+    if work is None:
+        return
+
+    try:
+        text, truncated = parse_document(
+            storage_path(work.storage_key),
+            work.content_type,
+            settings.LLM_MAX_INPUT_CHARS,
+        )
+        summary = (
+            summarize_document(text, task_id=identifier, attempt=attempt)
+            if settings.LLM_VALIDATION_RUN_ID is not None
+            else summarize_document(text)
+        )
+        result = ProcessingResult(
+            **summary.model_dump(),
+            input_characters=len(text),
+            input_truncated=truncated,
+            llm=summary.model_response,
+        )
+    except TransientLLMError as exc:
+        _schedule_retry(identifier, work, attempt, str(exc))
+    except (DocumentError, LLMError) as exc:
+        _finish(identifier, attempt, ProcessingStatus.FAILED, error=str(exc))
+    except SoftTimeLimitExceeded:
+        _finish(
+            identifier, attempt, ProcessingStatus.FAILED, error="Processing timed out."
+        )
+    except Exception as exc:
+        logger.error("Processing task %s failed: %s", identifier, type(exc).__name__)
+        _finish(
+            identifier,
+            attempt,
+            ProcessingStatus.FAILED,
+            error="Unexpected processing error.",
+        )
+        raise RuntimeError("Unexpected processing error.") from None
+    else:
+        _finish(
+            identifier, attempt, ProcessingStatus.SUCCEEDED, result=result.model_dump()
+        )
+
+
+process_document_task = celery_app.task(name=PROCESS_DOCUMENT_TASK)(process_document)

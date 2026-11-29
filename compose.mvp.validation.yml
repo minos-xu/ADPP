@@ -1,0 +1,22 @@
+# Run only with the base MVP Compose file after approving a paid validation run.
+name: adpp-deepseek-${ADPP_VALIDATION_RUN_ID:?Set a unique validation run UUID}
+
+services:
+  db:
+    ports: !override
+      - "127.0.0.1:55439:5432"
+  redis:
+    ports: !override
+      - "127.0.0.1:56382:6379"
+  backend:
+    ports: !override
+      - "127.0.0.1:8002:8000"
+  worker:
+    environment:
+      OPENAI_BASE_URL: https://api.deepseek.com
+      OPENAI_MODEL: ${OPENAI_MODEL:-deepseek-flash}
+      DEEPSEEK_DISABLE_THINKING: "true"
+      PROCESSING_MAX_RETRIES: "1"
+      LLM_MAX_OUTPUT_TOKENS: "512"
+      LLM_VALIDATION_RUN_ID: ${ADPP_VALIDATION_RUN_ID:?Set a unique validation run UUID}
+      LLM_VALIDATION_MAX_REQUESTS: "6"
