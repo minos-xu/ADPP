@@ -33,7 +33,8 @@ jobs:
           changed:
             - backend/**
             - frontend/**
-            - .env
+            - .env.example
+            - scripts/init-local-env.py
             - compose*.yml
             - .github/workflows/playwright.yml
 
@@ -57,7 +58,7 @@ jobs:
         bun-version: 1.3.12
     - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
       with:
-        python-version: '3.10'
+        python-version: "3.12"
     - name: Setup tmate session
       uses: mxschmitt/action-tmate@35b54afac29c97fb54faba5b513f8fbd1882f113 # v3.24
       if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.debug_enabled == 'true' }}
@@ -69,6 +70,7 @@ jobs:
         # Before upgrading uv version, make sure astral-sh/setup-uv knows its checksum.
         # See: https://github.com/astral-sh/setup-uv/issues/851#issuecomment-4282017837
         version: "0.11.18"
+    - run: python3 scripts/init-local-env.py
     - run: uv sync
       working-directory: backend
     - run: bun ci

@@ -1,8 +1,10 @@
 import uuid
 from datetime import datetime, timezone
+from enum import Enum
 
 from pydantic import EmailStr
-from sqlalchemy import DateTime
+from sqlalchemy import CheckConstraint, Column, DateTime, Index, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -127,3 +129,73 @@ class TokenPayload(SQLModel):
 class NewPassword(SQLModel):
     token: str
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class ProcessingStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class Document(SQLModel, table=True):
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'succeeded', 'failed')",
+            name="ck_document_status",
+        ),
+        CheckConstraint("file_size > 0", name="ck_document_file_size"),
+        UniqueConstraint("storage_key", name="uq_document_storage_key"),
+        Index("ix_document_owner_created", "owner_id", "created_at"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    owner_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+    )
+    filename: str = Field(max_length=255)
+    storage_key: str = Field(max_length=64)
+    content_type: str = Field(max_length=127)
+    file_size: int
+    status: str = Field(default=ProcessingStatus.PENDING.value, max_length=16)
+    created_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    updated_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class ProcessingTask(SQLModel, table=True):
+    __tablename__ = "processing_task"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'succeeded', 'failed')",
+            name="ck_processing_task_status",
+        ),
+        CheckConstraint("retry_count >= 0", name="ck_processing_task_retry_count"),
+        UniqueConstraint("celery_task_id", name="uq_processing_task_celery_id"),
+        Index("ix_processing_task_document_created", "document_id", "created_at"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    document_id: uuid.UUID = Field(
+        foreign_key="document.id", nullable=False, ondelete="CASCADE"
+    )
+    celery_task_id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    status: str = Field(default=ProcessingStatus.PENDING.value, max_length=16)
+    retry_count: int = 0
+    error_message: str | None = Field(default=None, sa_type=Text)
+    result_json: dict[str, object] | None = Field(default=None, sa_column=Column(JSONB))
+    created_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    started_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    completed_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )

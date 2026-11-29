@@ -1,0 +1,23 @@
+# Opt-in demo override. The worker can only reach the local test double as its model.
+services:
+  worker:
+    environment:
+      OPENAI_API_KEY: mock-key-not-a-secret
+      OPENAI_BASE_URL: http://mock-llm:8080/v1
+      OPENAI_MODEL: mock-document-model
+      NO_PROXY: mock-llm,localhost,127.0.0.1
+    depends_on:
+      mock-llm:
+        condition: service_healthy
+
+  mock-llm:
+    image: python:3.12
+    user: "10001:10001"
+    command: ["python", "/tests/mock_provider.py"]
+    volumes:
+      - ./backend/tests/integration/mock_provider.py:/tests/mock_provider.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

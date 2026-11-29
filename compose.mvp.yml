@@ -1,0 +1,79 @@
+name: adpp-mvp
+
+x-backend: &backend
+  image: adpp-mvp-backend:local
+  user: appuser
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  env_file: .env
+  environment:
+    POSTGRES_SERVER: db
+    POSTGRES_PORT: 5432
+    REDIS_URL: redis://redis:6379/0
+    DOCUMENT_STORAGE_DIR: /data/documents
+  volumes:
+    - document-data:/data/documents
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Initialize .env first}
+      POSTGRES_USER: ${POSTGRES_USER:?Initialize .env first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Initialize .env first}
+    ports:
+      - "127.0.0.1:${ADPP_POSTGRES_PORT:-55437}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:${ADPP_REDIS_PORT:-56381}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["bash", "scripts/prestart.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    ports:
+      - "127.0.0.1:${ADPP_API_PORT:-8000}:8000"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/utils/health-check/', timeout=3).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.core.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=1"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  document-data:

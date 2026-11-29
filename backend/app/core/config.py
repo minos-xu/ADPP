@@ -1,13 +1,17 @@
 import secrets
 import warnings
+from pathlib import Path
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from pydantic import (
     AnyUrl,
     BeforeValidator,
     EmailStr,
+    Field,
     HttpUrl,
     PostgresDsn,
+    SecretStr,
     computed_field,
     model_validator,
 )
@@ -67,6 +71,20 @@ class Settings(BaseSettings):
             port=self.POSTGRES_PORT,
             path=self.POSTGRES_DB,
         )
+
+    DOCUMENT_STORAGE_DIR: Path = Path("storage")
+    MAX_UPLOAD_BYTES: int = Field(default=10 * 1024 * 1024, gt=0, le=50 * 1024 * 1024)
+    REDIS_URL: str = "redis://127.0.0.1:56381/0"
+    PROCESSING_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    OPENAI_API_KEY: SecretStr | None = None
+    OPENAI_BASE_URL: HttpUrl = HttpUrl("https://api.openai.com/v1")
+    OPENAI_MODEL: str | None = None
+    LLM_TIMEOUT: float = Field(default=25, gt=0, le=50)
+    LLM_MAX_INPUT_CHARS: int = Field(default=20_000, gt=0, le=200_000)
+    LLM_MAX_OUTPUT_TOKENS: int = Field(default=1_500, gt=0, le=8_192)
+    DEEPSEEK_DISABLE_THINKING: bool = True
+    LLM_VALIDATION_RUN_ID: UUID | None = None
+    LLM_VALIDATION_MAX_REQUESTS: int = Field(default=6, ge=1, le=6)
 
     SMTP_TLS: bool = True
     SMTP_SSL: bool = False
