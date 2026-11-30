@@ -4,29 +4,7 @@
 
 FastAPI 提供认证与文档 API。SQLModel、PostgreSQL 和 Alembic 管理文档、状态及迁移，Redis 将任务交给独立 Celery Worker。Worker 通过共享卷读取文件，经 pypdf 或 python-docx 等解析器提取文本，用 httpx 调用模型，并用 Pydantic 校验结果后写回 PostgreSQL。Docker Compose 编排服务，Pytest 验证回归。
 
-- [架构、流程图、ER 图和第五课学习路线](docs/learning/README.md)
-- [源码与参考仓库审计](docs/MVP_AUDIT.md)
-- [测试与交付报告](docs/MVP_DELIVERY.md)
-- [DeepSeek 验收记录](docs/REAL_LLM_VALIDATION.md) · [简历与面试证据](docs/RESUME_TECHNICAL_EVIDENCE.md)
 
-## 从零启动
-
-需要 Python 3、Docker 和 Docker Compose。以下命令从克隆后的仓库根目录运行，使用本地模拟模型。已有 `.env` 时继续使用现有文件。
-
-```bash
-test -f .env || python3 scripts/init-local-env.py
-docker compose -f compose.mvp.yml -f compose.mvp.mock.yml up -d --build --wait
-docker compose -f compose.mvp.yml -f compose.mvp.mock.yml ps
-```
-
-MVP Compose 使用独立的 `adpp-mvp` 项目和 PostgreSQL 数据卷。数据库健康后，`migrate` 一次性运行 Alembic 和管理员初始化。API 与 Worker 等待迁移成功，共享文档卷。浏览器打开 [Swagger](http://127.0.0.1:8000/docs)，OpenAPI 定义位于 [JSON 地址](http://127.0.0.1:8000/api/v1/openapi.json)。远程开发需转发 8000 端口。只有 `compose.mvp.yml` 时，Worker 使用本地 `.env` 中的模型配置。
-
-```bash
-docker compose -f compose.mvp.yml -f compose.mvp.mock.yml exec backend alembic current
-docker compose -f compose.mvp.yml -f compose.mvp.mock.yml stop
-```
-
-环境变量示例见 [配置模板](.env.example)。JWT 和数据库密钥由初始化脚本生成；真实密钥仅填写在本地 `.env`。
 
 | 配置 | 用途与默认值 |
 | --- | --- |
@@ -42,74 +20,7 @@ docker compose -f compose.mvp.yml -f compose.mvp.mock.yml stop
 
 配置 DeepSeek 等服务时选择支持 Chat Completions JSON mode 的模型。发起真实处理会把文档提取文本传给配置的模型；本机演示可使用下文的 Mock 模型。
 
-## 本机运行与测试
-
-支持 Python 3.10–3.12，需要安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。从仓库根目录安装锁定依赖、初始化环境和启动 PostgreSQL 与 Redis。API 与 Worker 从 `backend` 启动以加载 `../.env`，并使用同一数据库端口和存储路径。
-
-```bash
-test -f .env || python3 scripts/init-local-env.py
-uv sync --locked --package app
-docker compose -f compose.mvp.yml up -d --wait db redis
-cd backend
-export POSTGRES_PORT=55437
-uv run --locked --package app bash scripts/prestart.sh
-uv run --locked --package app uvicorn app.main:app --reload
 ```
-
-在第二个终端进入同一个 `backend` 目录并启动 Worker。
-
-```bash
-export POSTGRES_PORT=55437
-uv run --locked --package app celery -A app.core.celery_app:celery_app worker --loglevel=INFO --concurrency=1
-```
-
-从 `backend` 运行完整测试。脚本创建独立的有标记测试库，Pytest 在写入和清理前检查数据库名称和标记。
-
-```bash
-POSTGRES_PORT=55437 bash scripts/test-phase1.sh "ADPP MVP"
-uv run --locked --package app coverage report --fail-under=90
-```
-
-## 实际异步演示
-
-完成快速启动并保持 Mock 栈运行后，从仓库根目录运行下列命令。脚本通过真实 HTTP、PostgreSQL、Redis 和独立 Celery Worker 验证全链路，模型请求发往本地测试替身。
-
-```bash
-(cd backend && uv run --locked --package app python -m tests.integration.smoke_mvp)
-```
-
-脚本通过 HTTP 注册两个随机用户并登录，上传有文本的 PDF、带段落与表格的 DOCX 和 Markdown，校验结果落库、自动与手动重试、跨用户隐藏，以及删除操作。只有模型响应是测试替身。演示完成后可使用快速启动一节的 `stop` 命令停止服务并保留卷。
-
-## DeepSeek 验收
-
-三份合成文档已用 DeepSeek 完成真实端到端验收，结构化结果已在 PostgreSQL 核对。若要复现，在仓库根目录的本地 `.env` 中配置模型。
-
-```dotenv
-OPENAI_API_KEY=
-OPENAI_BASE_URL=https://api.deepseek.com
-OPENAI_MODEL=deepseek-flash
-```
-
-`OPENAI_API_KEY` 在本地填入有效 Key。DeepSeek 支持的模型以账户权限和官方文档为准。请求默认使用 DeepSeek 非思考模式；要更改普通开发栈的行为，可设置 `DEEPSEEK_DISABLE_THINKING=false`。付费验收栈强制使用非思考模式和 512 输出 token 上限。[模型与地址](https://api-docs.deepseek.com/) · [非思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)
-
-Mock 演示跑在 8000，使用本地模拟服务。DeepSeek 验收使用端口 8002 和新的 Compose 项目 UUID，单独启动 PostgreSQL、Redis 和 Worker。命令只加载 MVP 与验收配置。先按快速启动构建本地镜像并安装 uv。从仓库根目录创建验收栈。
-
-```bash
-export ADPP_VALIDATION_RUN_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-validation_compose=(docker compose -p "adpp-deepseek-$ADPP_VALIDATION_RUN_ID" -f compose.mvp.yml -f compose.mvp.validation.yml)
-"${validation_compose[@]}" up -d --no-build --wait
-
-# 只预检数据库、Redis、Worker、共享卷和配置。没有模型请求。
-(cd backend && uv run --locked --package app python -m tests.integration.validate_deepseek "$ADPP_VALIDATION_RUN_ID")
-
-# 仅在 ready 为 true 且批准付费后运行。使用三份独立生成的非敏感文档。
-(cd backend && uv run --locked --package app python -m tests.integration.validate_deepseek "$ADPP_VALIDATION_RUN_ID" --approve-paid)
-"${validation_compose[@]}" stop
-```
-
-修改 `.env` 后，用 `"${validation_compose[@]}" up -d --no-build --force-recreate --no-deps worker` 重新创建 Worker，再做一次只读预检。一次验收中只运行上述三文档脚本。每份最多重试一次，同一 UUID 的全局槽位最多 6 次；超时也占槽位。脚本通过真实 HTTP 访问注册、登录、上传、任务查询和历史接口，再核对 Worker 收件日志与数据库结果。证据保存在被忽略的 `.tools/deepseek-validation/<UUID>.json`，数据库卷和合成数据保留供复核。
-
-验收状态、证据和已知边界见 [DeepSeek 验收报告](docs/REAL_LLM_VALIDATION.md)。
 
 ## API 使用
 
