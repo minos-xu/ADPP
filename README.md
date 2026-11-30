@@ -4,7 +4,15 @@
 
 FastAPI 提供认证与文档 API。SQLModel、PostgreSQL 和 Alembic 管理文档、状态及迁移，Redis 将任务交给独立 Celery Worker。Worker 通过共享卷读取文件，经 pypdf 或 python-docx 等解析器提取文本，用 httpx 调用模型，并用 Pydantic 校验结果后写回 PostgreSQL。Docker Compose 编排服务，Pytest 验证回归。
 
+## 系统架构
 
+![ADPP 系统架构图](img/adpp-system-architecture.png)
+
+## 项目结构
+
+![ADPP 项目结构图](img/adpp-project-structure.png)
+
+## 环境配置
 
 | 配置 | 用途与默认值 |
 | --- | --- |
@@ -19,8 +27,6 @@ FastAPI 提供认证与文档 API。SQLModel、PostgreSQL 和 Alembic 管理文�
 | `LLM_TIMEOUT`、`LLM_MAX_INPUT_CHARS` | 默认请求超时 25 秒、最多传入前 20,000 字符 |
 
 配置 DeepSeek 等服务时选择支持 Chat Completions JSON mode 的模型。发起真实处理会把文档提取文本传给配置的模型；本机演示可使用下文的 Mock 模型。
-
-```
 
 ## API 使用
 
