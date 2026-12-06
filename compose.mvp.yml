@@ -17,7 +17,7 @@ x-backend: &backend
 
 services:
   db:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?Initialize .env first}
       POSTGRES_USER: ${POSTGRES_USER:?Initialize .env first}
