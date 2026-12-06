@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:0.11.18 AS uv_dist
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv_dist
 
 FROM python:3.12
 
