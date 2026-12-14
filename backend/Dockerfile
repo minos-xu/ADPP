@@ -1,4 +1,4 @@
-FROM python:3.12 AS uv_dist
+FROM python:3.13 AS uv_dist
 
 # Use Astral's PyPI wheel so the build can reuse the Python base layer and skip GHCR.
 RUN --mount=type=cache,target=/root/.cache/pip \
@@ -7,7 +7,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
         --prefix /opt/uv uv==0.11.18 \
     && install -m 0755 /opt/uv/bin/uv /opt/uv/bin/uvx /
 
-FROM python:3.12
+FROM python:3.13
 
 ENV PYTHONUNBUFFERED=1
 
