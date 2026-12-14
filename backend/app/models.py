@@ -3,8 +3,17 @@ from datetime import datetime, timezone
 from enum import Enum
 
 from pydantic import EmailStr
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -138,6 +147,11 @@ class ProcessingStatus(str, Enum):
     FAILED = "failed"
 
 
+class DocumentVisibility(str, Enum):
+    PRIVATE = "private"
+    PUBLIC = "public"
+
+
 class Document(SQLModel, table=True):
     __table_args__ = (
         CheckConstraint(
@@ -145,19 +159,40 @@ class Document(SQLModel, table=True):
             name="ck_document_status",
         ),
         CheckConstraint("file_size > 0", name="ck_document_file_size"),
+        CheckConstraint("index_generation >= 0", name="ck_document_index_generation"),
+        CheckConstraint(
+            "visibility IN ('private', 'public')", name="ck_document_visibility"
+        ),
         UniqueConstraint("storage_key", name="uq_document_storage_key"),
+        UniqueConstraint("id", "owner_id", name="uq_document_id_owner"),
+        CheckConstraint(
+            "rag_index_status IN ('not_indexed', 'ready', 'failed')",
+            name="ck_document_rag_index_status",
+        ),
         Index("ix_document_owner_created", "owner_id", "created_at"),
+        Index("ix_document_visibility_created_id", "visibility", "created_at", "id"),
     )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     owner_id: uuid.UUID = Field(
-        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+        foreign_key="user.id", nullable=False, ondelete="RESTRICT"
+    )
+    visibility: str = Field(
+        default=DocumentVisibility.PRIVATE.value,
+        max_length=7,
+        sa_column_kwargs={"server_default": DocumentVisibility.PRIVATE.value},
     )
     filename: str = Field(max_length=255)
     storage_key: str = Field(max_length=64)
     content_type: str = Field(max_length=127)
     file_size: int
     status: str = Field(default=ProcessingStatus.PENDING.value, max_length=16)
+    rag_index_status: str = Field(default="not_indexed", max_length=16)
+    rag_index_error: str | None = Field(default=None, sa_type=Text)
+    rag_index_truncated: bool = False
+    index_generation: int = Field(
+        default=0, sa_type=BigInteger, sa_column_kwargs={"server_default": "0"}
+    )
     created_at: datetime = Field(
         default_factory=get_datetime_utc,
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -165,6 +200,105 @@ class Document(SQLModel, table=True):
     updated_at: datetime = Field(
         default_factory=get_datetime_utc,
         sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class DocumentText(SQLModel, table=True):
+    __tablename__ = "document_text"
+    __table_args__ = (
+        CheckConstraint(
+            "text_status IN ('ready', 'empty', 'failed')",
+            name="ck_document_text_status",
+        ),
+    )
+
+    document_id: uuid.UUID = Field(
+        foreign_key="document.id", primary_key=True, ondelete="CASCADE"
+    )
+    text_revision: str = Field(max_length=64)
+    canonical_text: str = Field(sa_type=Text)
+    segments_json: list[dict[str, str | int]] = Field(
+        sa_column=Column(JSONB, nullable=False)
+    )
+    text_status: str = Field(max_length=8)
+    truncated: bool = False
+    page_count: int | None = None
+    created_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    updated_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class DocumentNote(SQLModel, table=True):
+    __tablename__ = "document_note"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(selected_text) BETWEEN 1 AND 2000",
+            name="ck_document_note_selected_text",
+        ),
+        CheckConstraint(
+            "char_length(note_content) BETWEEN 1 AND 8000",
+            name="ck_document_note_content",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(anchor_json) = 'object'", name="ck_document_note_anchor"
+        ),
+        Index(
+            "ix_document_note_owner_document_created",
+            "owner_id",
+            "document_id",
+            "created_at",
+            "id",
+        ),
+        Index("ix_document_note_document", "document_id"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    owner_id: uuid.UUID = Field(foreign_key="user.id", ondelete="CASCADE")
+    document_id: uuid.UUID = Field(foreign_key="document.id", ondelete="CASCADE")
+    selected_text: str = Field(sa_type=Text)
+    note_content: str = Field(sa_type=Text)
+    anchor_json: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
+    created_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    updated_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class UserDocument(SQLModel, table=True):
+    __tablename__ = "user_document"
+    __table_args__ = (
+        CheckConstraint(
+            "is_pinned = (pinned_at IS NOT NULL)", name="ck_user_document_pin"
+        ),
+        Index("ix_user_document_document", "document_id"),
+        Index("ix_user_document_recent", "user_id", "last_opened_at"),
+        Index("ix_user_document_pinned", "user_id", "pinned_at"),
+    )
+
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", primary_key=True, ondelete="CASCADE"
+    )
+    document_id: uuid.UUID = Field(
+        foreign_key="document.id", primary_key=True, ondelete="CASCADE"
+    )
+    is_pinned: bool = False
+    pinned_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    last_opened_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    last_position: dict[str, object] | None = Field(
+        default=None, sa_column=Column(JSONB)
     )
 
 
@@ -199,3 +333,64 @@ class ProcessingTask(SQLModel, table=True):
     completed_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True))
     )
+
+
+class DocumentChunk(SQLModel, table=True):
+    __tablename__ = "document_chunk"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["document_id", "owner_id"],
+            ["document.id", "document.owner_id"],
+            name="fk_chunk_document_owner",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("document_id", "chunk_index", name="uq_chunk_document_index"),
+        CheckConstraint(
+            "chunk_index >= 0 AND start_offset >= 0 AND end_offset > start_offset",
+            name="ck_chunk_offsets",
+        ),
+        Index("ix_chunk_owner_model", "owner_id", "embedding_model"),
+        CheckConstraint(
+            "(text_revision IS NULL) = (segment_id IS NULL)",
+            name="ck_chunk_location_pair",
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    document_id: uuid.UUID
+    owner_id: uuid.UUID
+    chunk_index: int
+    content: str = Field(sa_type=Text)
+    start_offset: int
+    end_offset: int
+    text_revision: str | None = Field(default=None, max_length=64)
+    segment_id: str | None = Field(default=None, max_length=120)
+    embedding_model: str = Field(max_length=215)
+    embedding: list[float] = Field(sa_column=Column(ARRAY(REAL()), nullable=False))
+    created_at: datetime = Field(
+        default_factory=get_datetime_utc,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class AgentRun(SQLModel, table=True):
+    __tablename__ = "agent_run"
+    __table_args__ = (
+        CheckConstraint("mode IN ('search', 'locate')", name="ck_agent_run_mode"),
+        Index("ix_agent_run_owner_created_id", "owner_id", "created_at", "id"),
+    )
+
+    id: uuid.UUID = Field(primary_key=True)
+    owner_id: uuid.UUID = Field(foreign_key="user.id", nullable=False, ondelete="CASCADE")
+    mode: str = Field(max_length=6)
+    query: str = Field(max_length=500)
+    status: str = Field(max_length=32)
+    scope_json: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
+    sources_json: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
+    result_json: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
+    trace_json: list[dict[str, object]] = Field(sa_column=Column(JSONB, nullable=False))
+    duration_ms: int
+    tool_call_count: int
+    error_code: str | None = Field(default=None, max_length=40)
+    created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    completed_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))

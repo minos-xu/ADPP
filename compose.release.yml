@@ -1,0 +1,164 @@
+x-log: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: ${ADPP_BACKEND_IMAGE:?Set ADPP_BACKEND_IMAGE}
+  env_file: ${ADPP_RUNTIME_FILE:?Set ADPP_RUNTIME_FILE}
+  environment:
+    ENVIRONMENT: production
+    POSTGRES_SERVER: db
+    REDIS_URL: redis://redis:6379/0
+    DOCUMENT_STORAGE_DIR: /data/documents
+    RELEASE_GUARDS_ENABLED: "true"
+    PUBLIC_SIGNUP_ENABLED: "false"
+    TRUSTED_PROXY_IP: ${RELEASE_PROXY_IP:-10.223.76.29}
+    RAG_EMBEDDING_BACKEND: api
+    RAG_EMBEDDING_BASE_URL: http://embedding:8080/v1
+    RAG_EMBEDDING_MODEL: BAAI/bge-small-zh-v1.5
+    RAG_EMBEDDING_DIMENSION: "512"
+  restart: unless-stopped
+  logging: *logging
+  networks: [private, egress]
+
+services:
+  db:
+    image: ${ADPP_POSTGRES_IMAGE:-postgres:18}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks: [private]
+    restart: unless-stopped
+    mem_limit: 420m
+    shm_size: 128m
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: ${ADPP_REDIS_IMAGE:-redis:7-alpine}
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory", "100mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis:/data
+    networks: [private]
+    restart: unless-stopped
+    mem_limit: 160m
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  embedding:
+    image: ${ADPP_EMBEDDING_IMAGE:?Set ADPP_EMBEDDING_IMAGE}
+    env_file: ${ADPP_EMBEDDING_ENV:?Set ADPP_EMBEDDING_ENV}
+    environment:
+      BGE_MODEL_DIR: /model
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      TOKENIZERS_PARALLELISM: "false"
+    command: ["uvicorn", "app.embedding_http:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--no-access-log"]
+    volumes:
+      - ${ADPP_BGE_MODEL_DIR:?Set ADPP_BGE_MODEL_DIR}:/model:ro
+    networks: [private]
+    restart: unless-stopped
+    mem_limit: 1150m
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health',timeout=3)"]
+      interval: 4s
+      timeout: 4s
+      retries: 20
+
+  migrate:
+    <<: *app
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.initial_data"]
+    restart: "no"
+    networks: [private]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *app
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-proxy-headers", "--no-access-log"]
+    volumes:
+      - documents:/data/documents
+    mem_limit: 475m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      embedding:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/utils/health-check/',timeout=3)"]
+      interval: 4s
+      timeout: 4s
+      retries: 15
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "app.core.celery_app:celery_app", "worker", "--concurrency=1", "--loglevel=INFO"]
+    volumes:
+      - documents:/data/documents
+    mem_limit: 530m
+    stop_grace_period: 100s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      embedding:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.core.celery_app:celery_app inspect ping --destination celery@$$HOSTNAME --timeout 3 | grep -q pong"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+
+  proxy:
+    image: ${ADPP_WEB_IMAGE:?Set ADPP_WEB_IMAGE}
+    ports:
+      - "127.0.0.1:${ADPP_RELEASE_PORT:-8016}:8080"
+    networks:
+      private:
+        ipv4_address: ${RELEASE_PROXY_IP:-10.223.76.29}
+      ingress: {}
+    mem_limit: 100m
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/v1/utils/health-check/"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+volumes:
+  postgres:
+  redis:
+  documents:
+
+networks:
+  private:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${RELEASE_SUBNET:-10.223.76.0/27}
+  ingress:
+  egress:

@@ -1,0 +1,35 @@
+# Optional offline CPU embedding. Mount the whole model cache to preserve snapshot symlinks.
+x-rag-env: &rag-env
+  RAG_EMBEDDING_BACKEND: local
+  RAG_EMBEDDING_MODEL_PATH: /models/bge/snapshots/${ADPP_RAG_MODEL_REVISION:-7999e1d3359715c523056ef9478215996d62a620}
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+
+x-rag-model: &rag-model
+  type: bind
+  source: ${ADPP_RAG_MODEL_CACHE:?Set the host BGE model cache root}
+  target: /models/bge
+  read_only: true
+
+services:
+  backend:
+    image: adpp-rag-local:local
+    build:
+      args:
+        ADPP_INSTALL_RAG_LOCAL: "1"
+    environment: *rag-env
+    volumes:
+      - *rag-model
+  worker:
+    image: adpp-rag-local:local
+    build:
+      args:
+        ADPP_INSTALL_RAG_LOCAL: "1"
+    environment: *rag-env
+    volumes:
+      - *rag-model
+  migrate:
+    image: adpp-rag-local:local
+    build:
+      args:
+        ADPP_INSTALL_RAG_LOCAL: "1"

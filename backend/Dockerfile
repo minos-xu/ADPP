@@ -1,4 +1,11 @@
-FROM ghcr.io/astral-sh/uv:0.11.18 AS uv_dist
+FROM python:3.12 AS uv_dist
+
+# Use Astral's PyPI wheel so the build can reuse the Python base layer and skip GHCR.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip --isolated --disable-pip-version-check install \
+        --index-url https://pypi.org/simple --no-deps --only-binary=:all: \
+        --prefix /opt/uv uv==0.11.18 \
+    && install -m 0755 /opt/uv/bin/uv /opt/uv/bin/uvx /
 
 FROM python:3.12
 
@@ -37,13 +44,16 @@ COPY ./backend/pyproject.toml ./backend/alembic.ini /app/backend/
 COPY ./backend/app /app/backend/app
 
 # Sync the project
+ARG ADPP_INSTALL_RAG_LOCAL=0
 # Ref: https://docs.astral.sh/uv/guides/integration/docker/#intermediate-layers
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,from=uv_dist,target=/uv-dist \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     if [ -d /uv-dist/uv-cache ]; then export UV_OFFLINE=1; fi \
-    && uv sync --frozen --package app
+    && if [ "$ADPP_INSTALL_RAG_LOCAL" = "1" ]; then \
+        uv sync --frozen --package app --extra rag-local; \
+    else uv sync --frozen --package app; fi
 
 RUN useradd --create-home --uid 10001 appuser \
     && install -d -o appuser -g appuser /data/documents

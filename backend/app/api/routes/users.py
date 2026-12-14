@@ -2,7 +2,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlmodel import col, delete, func, select
+from sqlmodel import col, func, select
 
 from app import crud
 from app.api.deps import (
@@ -13,7 +13,6 @@ from app.api.deps import (
 from app.core.config import settings
 from app.core.security import get_password_hash, verify_password
 from app.models import (
-    Item,
     Message,
     UpdatePassword,
     User,
@@ -24,6 +23,8 @@ from app.models import (
     UserUpdate,
     UserUpdateMe,
 )
+from app.services.account_deletion import delete_account
+from app.services.documents import DocumentError
 from app.utils import generate_new_account_email, send_email
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -134,17 +135,19 @@ def delete_user_me(session: SessionDep, current_user: CurrentUser) -> Any:
     """
     Delete own user.
     """
-    if current_user.is_superuser:
-        raise HTTPException(
-            status_code=403, detail="Super users are not allowed to delete themselves"
-        )
-    session.delete(current_user)
-    session.commit()
+    try:
+        delete_account(session, current_user.id, self_delete=True)
+    except DocumentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return Message(message="User deleted successfully")
 
 
 @router.post("/signup", response_model=UserPublic)
 def register_user(session: SessionDep, user_in: UserRegister) -> Any:
+    if settings.PUBLIC_SIGNUP_ENABLED is False or (
+        settings.PUBLIC_SIGNUP_ENABLED is None and settings.ENVIRONMENT != "local"
+    ):
+        raise HTTPException(status_code=403, detail="Registration is closed.")
     """
     Create new user without the need to be logged in.
     """
@@ -218,15 +221,8 @@ def delete_user(
     """
     Delete a user.
     """
-    user = session.get(User, user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    if user == current_user:
-        raise HTTPException(
-            status_code=403, detail="Super users are not allowed to delete themselves"
-        )
-    statement = delete(Item).where(col(Item.owner_id) == user_id)
-    session.exec(statement)
-    session.delete(user)
-    session.commit()
+    try:
+        delete_account(session, user_id, self_delete=user_id == current_user.id)
+    except DocumentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return Message(message="User deleted successfully")

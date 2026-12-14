@@ -75,6 +75,27 @@ class Settings(BaseSettings):
     DOCUMENT_STORAGE_DIR: Path = Path("storage")
     MAX_UPLOAD_BYTES: int = Field(default=10 * 1024 * 1024, gt=0, le=50 * 1024 * 1024)
     REDIS_URL: str = "redis://127.0.0.1:56381/0"
+    RELEASE_GUARDS_ENABLED: bool = False
+    PUBLIC_SIGNUP_ENABLED: bool | None = None
+    TRUSTED_PROXY_IP: str | None = None
+    GUARD_NAMESPACE: str = Field(
+        default="adpp:guards", pattern=r"^[a-zA-Z0-9:_-]{1,60}$"
+    )
+    LOGIN_PER_MINUTE: int = Field(default=12, ge=1, le=1000)
+    LOGIN_ACCOUNT_PER_MINUTE: int = Field(default=6, ge=1, le=1000)
+    UPLOAD_PER_MINUTE: int = Field(default=3, ge=1, le=1000)
+    UPLOAD_PER_DAY: int = Field(default=12, ge=1, le=10000)
+    UPLOAD_MAX_TOTAL_BYTES: int = Field(default=100 * 1024 * 1024, ge=1)
+    UPLOAD_MIN_FREE_BYTES: int = Field(default=512 * 1024 * 1024, ge=0)
+    AGENT_PER_MINUTE: int = Field(default=3, ge=1, le=1000)
+    AGENT_PER_DAY: int = Field(default=20, ge=1, le=10000)
+    AGENT_GLOBAL_CONCURRENT: int = Field(default=1, ge=1, le=8)
+    AGENT_MAX_MODEL_REQUESTS: int = Field(default=4, ge=1, le=4)
+    MODEL_ACCOUNT_REQUESTS: int = Field(default=30, ge=1)
+    MODEL_ACCOUNT_TOKENS: int = Field(default=60_000, ge=1)
+    MODEL_GLOBAL_REQUESTS: int = Field(default=120, ge=1)
+    MODEL_GLOBAL_TOKENS: int = Field(default=250_000, ge=1)
+    MODEL_BUDGET_PERIOD: Literal["day", "run"] = "day"
     PROCESSING_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
     OPENAI_API_KEY: SecretStr | None = None
     OPENAI_BASE_URL: HttpUrl = HttpUrl("https://api.openai.com/v1")
@@ -85,6 +106,31 @@ class Settings(BaseSettings):
     DEEPSEEK_DISABLE_THINKING: bool = True
     LLM_VALIDATION_RUN_ID: UUID | None = None
     LLM_VALIDATION_MAX_REQUESTS: int = Field(default=6, ge=1, le=6)
+
+    RAG_EMBEDDING_BACKEND: Literal["disabled", "local", "api"] = "disabled"
+    RAG_EMBEDDING_MODEL: str = Field(
+        default="BAAI/bge-small-zh-v1.5", min_length=1, max_length=200
+    )
+    RAG_EMBEDDING_MODEL_PATH: Path | None = None
+    RAG_EMBEDDING_BASE_URL: HttpUrl | None = None
+    RAG_EMBEDDING_API_KEY: SecretStr | None = None
+    RAG_EMBEDDING_DIMENSION: int = Field(default=512, ge=1, le=4096)
+    RAG_EMBEDDING_TIMEOUT: float = Field(default=15, gt=0, le=45)
+    RAG_CHUNK_SIZE: int = Field(default=400, ge=20, le=2000)
+    RAG_CHUNK_OVERLAP: int = Field(default=80, ge=0, le=1000)
+    RAG_MAX_INDEX_CHARS: int = Field(default=100_000, ge=1, le=200_000)
+    RAG_MAX_INDEX_CHUNKS: int = Field(default=400, ge=1, le=1000)
+    RAG_TOP_K: int = Field(default=5, ge=1, le=12)
+    RAG_MIN_SCORE: float = Field(default=0.50, ge=0, le=1)
+    RAG_MAX_CONTEXT_CHARS: int = Field(default=6000, ge=20, le=24000)
+
+    @model_validator(mode="after")
+    def _check_rag_chunk_overlap(self) -> Self:
+        if self.RAG_CHUNK_OVERLAP >= self.RAG_CHUNK_SIZE // 2:
+            raise ValueError(
+                "RAG_CHUNK_OVERLAP must be less than half of RAG_CHUNK_SIZE"
+            )
+        return self
 
     SMTP_TLS: bool = True
     SMTP_SSL: bool = False
@@ -131,6 +177,15 @@ class Settings(BaseSettings):
             "FIRST_SUPERUSER_PASSWORD", self.FIRST_SUPERUSER_PASSWORD
         )
 
+        if self.ENVIRONMENT == "production" and (
+            not self.RELEASE_GUARDS_ENABLED
+            or len(self.SECRET_KEY) < 32
+            or len(self.FIRST_SUPERUSER_PASSWORD) < 16
+            or len(self.POSTGRES_PASSWORD) < 16
+        ):
+            raise ValueError(
+                "Production requires release guards and strong credentials."
+            )
         return self
 
 

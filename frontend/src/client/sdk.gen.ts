@@ -3,7 +3,276 @@
 import type { CancelablePromise } from './core/CancelablePromise';
 import { OpenAPI } from './core/OpenAPI';
 import { request as __request } from './core/request';
-import type { ItemsReadItemsData, ItemsReadItemsResponse, ItemsCreateItemData, ItemsCreateItemResponse, ItemsReadItemData, ItemsReadItemResponse, ItemsUpdateItemData, ItemsUpdateItemResponse, ItemsDeleteItemData, ItemsDeleteItemResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, PrivateCreateUserData, PrivateCreateUserResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse } from './types.gen';
+import type { AgentSearchData, AgentSearchResponse, AgentLocateData, AgentLocateResponse, AgentRunsData, AgentRunsResponse, AgentDetailData, AgentDetailResponse, AgentRemoveData, AgentRemoveResponse, DocumentsUploadDocumentData, DocumentsUploadDocumentResponse, DocumentsListDocumentsData, DocumentsListDocumentsResponse, DocumentsGetDocumentData, DocumentsGetDocumentResponse, DocumentsDeleteDocumentData, DocumentsDeleteDocumentResponse, DocumentsDownloadDocumentData, DocumentsDownloadDocumentResponse, DocumentsGetDocumentHistoryData, DocumentsGetDocumentHistoryResponse, DocumentsRetryDocumentData, DocumentsRetryDocumentResponse, HelloHelloResponse, ItemsReadItemsData, ItemsReadItemsResponse, ItemsCreateItemData, ItemsCreateItemResponse, ItemsReadItemData, ItemsReadItemResponse, ItemsUpdateItemData, ItemsUpdateItemResponse, ItemsDeleteItemData, ItemsDeleteItemResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, NotesResolveLocationData, NotesResolveLocationResponse, NotesListNotesData, NotesListNotesResponse, NotesCreateNoteData, NotesCreateNoteResponse, NotesGetNoteData, NotesGetNoteResponse, NotesUpdateNoteData, NotesUpdateNoteResponse, NotesDeleteNoteData, NotesDeleteNoteResponse, PrivateCreateUserData, PrivateCreateUserResponse, RagQueryRagData, RagQueryRagResponse, ReadingContentData, ReadingContentResponse, ReadingPinData, ReadingPinResponse, ReadingUnpinData, ReadingUnpinResponse, ReadingOpenDocumentData, ReadingOpenDocumentResponse, ReadingPositionData, ReadingPositionResponse, ReadingWorkspaceData, ReadingWorkspaceResponse, TasksGetTaskData, TasksGetTaskResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse } from './types.gen';
+
+export class AgentService {
+    /**
+     * Search
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns RunDetail Successful Response
+     * @throws ApiError
+     */
+    public static search(data: AgentSearchData): CancelablePromise<AgentSearchResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/agent/search',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Locate
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns RunDetail Successful Response
+     * @throws ApiError
+     */
+    public static locate(data: AgentLocateData): CancelablePromise<AgentLocateResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/agent/locate',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Runs
+     * @param data The data for the request.
+     * @param data.offset
+     * @param data.limit
+     * @returns RunPage Successful Response
+     * @throws ApiError
+     */
+    public static runs(data: AgentRunsData = {}): CancelablePromise<AgentRunsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/agent/runs',
+            query: {
+                offset: data.offset,
+                limit: data.limit
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Detail
+     * @param data The data for the request.
+     * @param data.runId
+     * @returns RunDetail Successful Response
+     * @throws ApiError
+     */
+    public static detail(data: AgentDetailData): CancelablePromise<AgentDetailResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/agent/runs/{run_id}',
+            path: {
+                run_id: data.runId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Remove
+     * @param data The data for the request.
+     * @param data.runId
+     * @returns void Successful Response
+     * @throws ApiError
+     */
+    public static remove(data: AgentRemoveData): CancelablePromise<AgentRemoveResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/agent/runs/{run_id}',
+            path: {
+                run_id: data.runId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class DocumentsService {
+    /**
+     * Upload Document
+     * @param data The data for the request.
+     * @param data.formData
+     * @returns TaskSubmitted Successful Response
+     * @throws ApiError
+     */
+    public static uploadDocument(data: DocumentsUploadDocumentData): CancelablePromise<DocumentsUploadDocumentResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/documents/upload',
+            formData: data.formData,
+            mediaType: 'multipart/form-data',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * List Documents
+     * @param data The data for the request.
+     * @param data.offset
+     * @param data.limit
+     * @param data.scope
+     * @param data.q
+     * @returns DocumentsPublic Successful Response
+     * @throws ApiError
+     */
+    public static listDocuments(data: DocumentsListDocumentsData = {}): CancelablePromise<DocumentsListDocumentsResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents',
+            query: {
+                offset: data.offset,
+                limit: data.limit,
+                scope: data.scope,
+                q: data.q
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Get Document
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns DocumentPublic Successful Response
+     * @throws ApiError
+     */
+    public static getDocument(data: DocumentsGetDocumentData): CancelablePromise<DocumentsGetDocumentResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Delete Document
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns void Successful Response
+     * @throws ApiError
+     */
+    public static deleteDocument(data: DocumentsDeleteDocumentData): CancelablePromise<DocumentsDeleteDocumentResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/documents/{document_id}',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Download Document
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns unknown Successful Response
+     * @throws ApiError
+     */
+    public static downloadDocument(data: DocumentsDownloadDocumentData): CancelablePromise<DocumentsDownloadDocumentResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}/download',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Get Document History
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.offset
+     * @param data.limit
+     * @returns TasksPublic Successful Response
+     * @throws ApiError
+     */
+    public static getDocumentHistory(data: DocumentsGetDocumentHistoryData): CancelablePromise<DocumentsGetDocumentHistoryResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}/history',
+            path: {
+                document_id: data.documentId
+            },
+            query: {
+                offset: data.offset,
+                limit: data.limit
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Retry Document
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns TaskSubmitted Successful Response
+     * @throws ApiError
+     */
+    public static retryDocument(data: DocumentsRetryDocumentData): CancelablePromise<DocumentsRetryDocumentResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/documents/{document_id}/retry',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class HelloService {
+    /**
+     * Hello
+     * @returns string Successful Response
+     * @throws ApiError
+     */
+    public static hello(): CancelablePromise<HelloHelloResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/hello'
+        });
+    }
+}
 
 export class ItemsService {
     /**
@@ -28,7 +297,7 @@ export class ItemsService {
             }
         });
     }
-    
+
     /**
      * Create Item
      * Create new item.
@@ -48,7 +317,7 @@ export class ItemsService {
             }
         });
     }
-    
+
     /**
      * Read Item
      * Get item by ID.
@@ -69,7 +338,7 @@ export class ItemsService {
             }
         });
     }
-    
+
     /**
      * Update Item
      * Update an item.
@@ -93,7 +362,7 @@ export class ItemsService {
             }
         });
     }
-    
+
     /**
      * Delete Item
      * Delete an item.
@@ -136,7 +405,7 @@ export class LoginService {
             }
         });
     }
-    
+
     /**
      * Test Token
      * Test access token
@@ -149,7 +418,7 @@ export class LoginService {
             url: '/api/v1/login/test-token'
         });
     }
-    
+
     /**
      * Recover Password
      * Password Recovery
@@ -170,7 +439,7 @@ export class LoginService {
             }
         });
     }
-    
+
     /**
      * Reset Password
      * Reset password
@@ -190,7 +459,7 @@ export class LoginService {
             }
         });
     }
-    
+
     /**
      * Recover Password Html Content
      * HTML Content for Password Recovery
@@ -205,6 +474,149 @@ export class LoginService {
             url: '/api/v1/password-recovery-html-content/{email}',
             path: {
                 email: data.email
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class NotesService {
+    /**
+     * Resolve Location
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.requestBody
+     * @returns Anchor Successful Response
+     * @throws ApiError
+     */
+    public static resolveLocation(data: NotesResolveLocationData): CancelablePromise<NotesResolveLocationResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/documents/{document_id}/locations/resolve',
+            path: {
+                document_id: data.documentId
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * List Notes
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.offset
+     * @param data.limit
+     * @returns NotesPublic Successful Response
+     * @throws ApiError
+     */
+    public static listNotes(data: NotesListNotesData): CancelablePromise<NotesListNotesResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}/notes',
+            path: {
+                document_id: data.documentId
+            },
+            query: {
+                offset: data.offset,
+                limit: data.limit
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Create Note
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.requestBody
+     * @returns NotePublic Successful Response
+     * @throws ApiError
+     */
+    public static createNote(data: NotesCreateNoteData): CancelablePromise<NotesCreateNoteResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/documents/{document_id}/notes',
+            path: {
+                document_id: data.documentId
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Get Note
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.noteId
+     * @returns NotePublic Successful Response
+     * @throws ApiError
+     */
+    public static getNote(data: NotesGetNoteData): CancelablePromise<NotesGetNoteResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}/notes/{note_id}',
+            path: {
+                document_id: data.documentId,
+                note_id: data.noteId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Update Note
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.noteId
+     * @param data.requestBody
+     * @returns NotePublic Successful Response
+     * @throws ApiError
+     */
+    public static updateNote(data: NotesUpdateNoteData): CancelablePromise<NotesUpdateNoteResponse> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/documents/{document_id}/notes/{note_id}',
+            path: {
+                document_id: data.documentId,
+                note_id: data.noteId
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Delete Note
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.noteId
+     * @returns void Successful Response
+     * @throws ApiError
+     */
+    public static deleteNote(data: NotesDeleteNoteData): CancelablePromise<NotesDeleteNoteResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/documents/{document_id}/notes/{note_id}',
+            path: {
+                document_id: data.documentId,
+                note_id: data.noteId
             },
             errors: {
                 422: 'Validation Error'
@@ -235,6 +647,186 @@ export class PrivateService {
     }
 }
 
+export class RagService {
+    /**
+     * Query Rag
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns QueryResult Successful Response
+     * @throws ApiError
+     */
+    public static queryRag(data: RagQueryRagData): CancelablePromise<RagQueryRagResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/rag/query',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class ReadingService {
+    /**
+     * Content
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.offset
+     * @param data.limit
+     * @param data.revision
+     * @param data.segmentId
+     * @returns ReadingContent Successful Response
+     * @throws ApiError
+     */
+    public static content(data: ReadingContentData): CancelablePromise<ReadingContentResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/documents/{document_id}/content',
+            path: {
+                document_id: data.documentId
+            },
+            query: {
+                offset: data.offset,
+                limit: data.limit,
+                revision: data.revision,
+                segment_id: data.segmentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Pin
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns ReadingState Successful Response
+     * @throws ApiError
+     */
+    public static pin(data: ReadingPinData): CancelablePromise<ReadingPinResponse> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/documents/{document_id}/pin',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Unpin
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns ReadingState Successful Response
+     * @throws ApiError
+     */
+    public static unpin(data: ReadingUnpinData): CancelablePromise<ReadingUnpinResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/documents/{document_id}/pin',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Open Document
+     * @param data The data for the request.
+     * @param data.documentId
+     * @returns ReadingState Successful Response
+     * @throws ApiError
+     */
+    public static openDocument(data: ReadingOpenDocumentData): CancelablePromise<ReadingOpenDocumentResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/documents/{document_id}/open',
+            path: {
+                document_id: data.documentId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Position
+     * @param data The data for the request.
+     * @param data.documentId
+     * @param data.requestBody
+     * @returns ReadingState Successful Response
+     * @throws ApiError
+     */
+    public static position(data: ReadingPositionData): CancelablePromise<ReadingPositionResponse> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/documents/{document_id}/reading-position',
+            path: {
+                document_id: data.documentId
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+
+    /**
+     * Workspace
+     * @param data The data for the request.
+     * @param data.limit
+     * @param data.pinnedOffset
+     * @returns WorkspaceDocuments Successful Response
+     * @throws ApiError
+     */
+    public static workspace(data: ReadingWorkspaceData = {}): CancelablePromise<ReadingWorkspaceResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/workspace/documents',
+            query: {
+                limit: data.limit,
+                pinned_offset: data.pinnedOffset
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class TasksService {
+    /**
+     * Get Task
+     * @param data The data for the request.
+     * @param data.taskId
+     * @returns TaskPublic Successful Response
+     * @throws ApiError
+     */
+    public static getTask(data: TasksGetTaskData): CancelablePromise<TasksGetTaskResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/tasks/{task_id}',
+            path: {
+                task_id: data.taskId
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
 export class UsersService {
     /**
      * Read Users
@@ -258,7 +850,7 @@ export class UsersService {
             }
         });
     }
-    
+
     /**
      * Create User
      * Create new user.
@@ -278,7 +870,7 @@ export class UsersService {
             }
         });
     }
-    
+
     /**
      * Read User Me
      * Get current user.
@@ -291,7 +883,7 @@ export class UsersService {
             url: '/api/v1/users/me'
         });
     }
-    
+
     /**
      * Delete User Me
      * Delete own user.
@@ -304,7 +896,7 @@ export class UsersService {
             url: '/api/v1/users/me'
         });
     }
-    
+
     /**
      * Update User Me
      * Update own user.
@@ -324,7 +916,7 @@ export class UsersService {
             }
         });
     }
-    
+
     /**
      * Update Password Me
      * Update own password.
@@ -344,7 +936,7 @@ export class UsersService {
             }
         });
     }
-    
+
     /**
      * Register User
      * Create new user without the need to be logged in.
@@ -364,7 +956,7 @@ export class UsersService {
             }
         });
     }
-    
+
     /**
      * Read User By Id
      * Get a specific user by id.
@@ -385,7 +977,7 @@ export class UsersService {
             }
         });
     }
-    
+
     /**
      * Update User
      * Update a user.
@@ -409,7 +1001,7 @@ export class UsersService {
             }
         });
     }
-    
+
     /**
      * Delete User
      * Delete a user.
@@ -453,7 +1045,7 @@ export class UtilsService {
             }
         });
     }
-    
+
     /**
      * Health Check
      * @returns boolean Successful Response
