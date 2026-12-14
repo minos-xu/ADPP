@@ -20,6 +20,8 @@ API = "/api/v1"
 HEALTH_URL = "http://127.0.0.1:8002"
 STATE_CODE = """
 import json
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from app.core.config import settings as s
 from app.core.db import engine
@@ -30,6 +32,7 @@ key = (s.OPENAI_API_KEY.get_secret_value() if s.OPENAI_API_KEY else "").strip().
 print(json.dumps({
     "database": [identity[0], str(identity[1])],
     "alembic": head,
+    "expected_head": ScriptDirectory.from_config(Config("alembic.ini")).get_current_head(),
     "storage": str(s.DOCUMENT_STORAGE_DIR),
     "provider": s.OPENAI_BASE_URL.host,
     "official_endpoint": (
@@ -161,7 +164,7 @@ def preflight(run_id: UUID, client: httpx.Client) -> dict[str, object]:
     if (
         api["database"] != worker["database"]
         or api["alembic"] != worker["alembic"]
-        or worker["alembic"] != "ab1204e5f670"
+        or worker["alembic"] != worker["expected_head"]
         or api["storage"] != "/data/documents"
         or worker["storage"] != "/data/documents"
         or mounts[0] != f"adpp-deepseek-{run_id}_document-data"

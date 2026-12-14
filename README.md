@@ -1,59 +1,67 @@
-# AI Document Processing Platform
+# ADPP V2 · AI Document Processing Platform
 
-一个基于 FastAPI 的异步文档处理平台。用户登录后上传 PDF、DOCX 或 UTF-8 Markdown，后台提取文本并调用 OpenAI 兼容模型生成摘要、要点与结构化信息。页面演示使用 Swagger，任务通过 API 轮询。
+在同一个工作台里阅读 PDF、DOCX 和 Markdown，给原文做笔记，再让 Agent 跨文档查找证据。点击回答中的引用可以回到原文，核对页码或段落。
 
-FastAPI 提供认证与文档 API。SQLModel、PostgreSQL 和 Alembic 管理文档、状态及迁移，Redis 将任务交给独立 Celery Worker。Worker 通过共享卷读取文件，经 pypdf 或 python-docx 等解析器提取文本，用 httpx 调用模型，并用 Pydantic 校验结果后写回 PostgreSQL。Docker Compose 编排服务，Pytest 验证回归。
+[在线演示](https://adppflow.cn/) · [合成示例文档](docs/adpp_v2/phase6/demo_corpus/) · [发布配置](compose.release.yml)
+
+## 用三份文档体验工作台
+
+1. 使用管理员分配的账号登录。公开注册默认关闭。管理员维护公共库，普通用户可读取公共文档并管理自己的私人文档。
+2. 在示例集中打开 **Thermal Sentinel.pdf**，连续滚动阅读，选中文字创建笔记。点击页内标记，核对笔记与原文高亮。
+3. 结合 **Evidence Protocol.docx** 和 **Evaluation Notes.md** 提问，要求 Agent 分别列出各文档的依据。逐条打开引用，检查答案是否有原文支持。个人笔记独立保存，检索使用有权访问的文档原文。
 
 ## 系统架构
 
-![ADPP 系统架构图](img/adpp-system-architecture.png)
+![从上传、异步解析到检索与引用定位](img/adpp-system-architecture.png)
 
-## 项目结构
+- **阅读与笔记**　React 工作台通过 FastAPI 获取文档、阅读位置与笔记。API 依据登录身份和文档权限检查访问范围。
+- **异步处理**　Redis 传递任务，Celery Worker 从共享文档卷读取原件，解析、分块并建立索引。PostgreSQL 保存文档元数据、任务、笔记和检索记录。
+- **检索与回答**　LangGraph 编排检索和回答，BGE 提供向量，兼容 OpenAI 接口的模型生成摘要和回答。API 和 Worker 共用模型预算，Redis 控制请求频率与并发。
 
-![ADPP 项目结构图](img/adpp-project-structure.png)
+## 代码导航
 
-## 环境配置
+![工作台按职责划分的项目结构示意](img/adpp-project-structure.png)
 
-| 配置 | 用途与默认值 |
+图中展示模块职责。V2 的实际入口如下，发布环境使用独立的 BGE 服务。
+
+| 要看什么 | 从这里开始 |
 | --- | --- |
-| `POSTGRES_*` | 应用数据库连接，容器内由 Compose 指向 `db:5432` |
-| `ADPP_API_PORT`、`ADPP_POSTGRES_PORT`、`ADPP_REDIS_PORT` | 本机回环端口 8000、55437、56381 |
-| `REDIS_URL` | 本机开发为 `redis://127.0.0.1:56381/0`，容器内为 `redis://redis:6379/0` |
-| `DOCUMENT_STORAGE_DIR` | 本机为 `backend/storage`，容器为共享卷 `/data/documents` |
-| `MAX_UPLOAD_BYTES` | 默认 10 MiB |
-| `PROCESSING_MAX_RETRIES` | 每条任务默认最多自动重试 2 次 |
-| `OPENAI_API_KEY`、`OPENAI_MODEL` | 本地设置模型密钥和名称；空配置会让处理任务失败并显示可操作的原因，API 和测试仍可运行 |
-| `OPENAI_BASE_URL` | OpenAI 兼容 API 的基地址，常以 `/v1` 结束；Worker 调用 `/chat/completions` |
-| `LLM_TIMEOUT`、`LLM_MAX_INPUT_CHARS` | 默认请求超时 25 秒、最多传入前 20,000 字符 |
+| 连续阅读、选区和笔记定位 | [阅读器](frontend/src/components/workspace/readers/) · [锚点](frontend/src/components/workspace/anchors.ts) |
+| 登录、文档权限和笔记 API | [路由](backend/app/api/routes/) |
+| 查询规划、证据和引用 | [Agent](backend/app/services/agent/) |
+| 异步处理和向量服务 | [Worker](backend/app/worker.py) · [Embedding](backend/app/embedding_http.py) |
+| 数据库版本与自动化测试 | [迁移](backend/app/alembic/versions/) · [后端测试](backend/tests/) · [浏览器测试](frontend/tests/) |
 
-配置 DeepSeek 等服务时选择支持 Chat Completions JSON mode 的模型。发起真实处理会把文档提取文本传给配置的模型；本机演示可使用下文的 Mock 模型。
+## 从源码构建
 
-## API 使用
+以下命令在仓库根目录执行，需要 Docker BuildKit、Docker Compose、Bun 和 Node.js。前端构建脚本会复制 PDF.js 所需的字体和字符映射。
 
-1. 在 Swagger 调用 `POST /api/v1/users/signup` 注册账户。
-2. 点 **Authorize**，用邮箱做 username 登录；或提交 OAuth2 表单到 `POST /api/v1/login/access-token`。
-3. 上传文件并保存响应的 `document_id` 和 `task_id`，再轮询任务查询。
+```bash
+docker build -f backend/Dockerfile -t adpp-backend:release .
+docker build -f backend/Dockerfile --build-arg ADPP_INSTALL_RAG_LOCAL=1 -t adpp-embedding:release .
+bun install --frozen-lockfile
+(cd frontend && bun run build)
+chmod -R a+rX frontend/dist
+web_context=$(mktemp -d)
+cp -R frontend/dist deploy/release/nginx.conf deploy/release/Dockerfile.web "$web_context/"
+docker build -f "$web_context/Dockerfile.web" -t adpp-web:release "$web_context"
+```
 
-| 方法与路径（均以 `/api/v1` 开头） | 用途 |
-| --- | --- |
-| `POST /documents/upload` | multipart 字段 `file`，返回 202 及文档、任务 ID |
-| `GET /documents?offset=0&limit=20` | 查询当前用户文档，含总数 |
-| `GET /documents/{document_id}` | 元数据与最新处理状态 |
-| `GET /documents/{document_id}/download` | 受权限检查的附件下载 |
-| `DELETE /documents/{document_id}` | 删除文件与记录；执行中返回 409 |
-| `GET /tasks/{task_id}` | 轮询 pending、running、succeeded 或 failed；成功可读 `result_json` |
-| `GET /documents/{document_id}/history?offset=0&limit=20` | 按新到旧分页查询历史 |
-| `POST /documents/{document_id}/retry` | 仅 failed 状态可提交新任务；保留旧记录 |
+## 独立运行
 
-跨用户访问返回 404。入队失败时业务记录保留，上传响应标记 failed，错误原因可以从任务读取，再明确发起重试。
+将 [Compose 模板](deploy/release/compose.env.example)、[应用模板](deploy/release/runtime.env.example) 和 [向量服务模板](deploy/release/embedding.env.example) 复制到仓库外的私有目录，去掉文件名末尾的 `.example`。设置两个环境文件的绝对路径，保持数据库配置一致，生成独立的签名密钥和管理员密码。模型服务凭据仅写入私有运行配置。真实摘要和问答会使用模型额度。
 
-## 运行边界
+准备完整的 `BAAI/bge-small-zh-v1.5` 本地模型目录，将 `ADPP_BGE_MODEL_DIR` 指向该目录。容器通过只读挂载离线加载 512 维模型。
 
-- PDF 需要可提取的文本。扫描件、加密 PDF 和 OCR 超出范围。DOCX 处理正文段落与表格，Markdown 按 UTF-8 文本读取。超长输入截断，并将是否截断和输入字符数随结果保存。
-- 上传分块写盘并限制写入量。公网环境还需入口层请求体限制和更完整的资源隔离。文档文件由应用持有，直接挂载为静态站点会绕过权限检查。
-- PostgreSQL 行锁和重试序号可挡住重复消息的状态覆盖。进程被强制杀死或在提交后、入队前崩溃时，可能遗留 running/pending 记录，需要人工恢复。
-- 文件写入和数据库提交之间有补偿清理。数据库删除成功后磁盘删除失败会记录日志，删除账户的模板级联也可能留下文件，均需人工清理。
-- Pytest 和常驻 Compose 演示使用 Mock。真实模型验证单独记录；并发吞吐与生产高可用超出本项目验收范围。
+```bash
+export ADPP_CONFIG=/data/adpp-release/compose.env
+docker compose --env-file "$ADPP_CONFIG" -f compose.release.yml config --quiet
+docker compose --env-file "$ADPP_CONFIG" -f compose.release.yml up -d --pull never
+docker compose --env-file "$ADPP_CONFIG" -f compose.release.yml ps -a
+curl -fsS http://127.0.0.1:8016/api/v1/utils/health-check/
+```
+
+首次启动时，`migrate` 执行 Alembic 迁移并初始化管理员，成功后退出。其余六个服务常驻。浏览器访问 [本地工作台](http://127.0.0.1:8016/)。升级已有实例前先备份数据库、文档卷和 Redis。
 
 ## 许可证与来源
 

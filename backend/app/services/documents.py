@@ -3,7 +3,8 @@
 import logging
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from shutil import disk_usage
 from typing import BinaryIO
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
@@ -20,9 +21,12 @@ CONTENT_TYPES = {
 
 
 class DocumentError(ValueError):
-    def __init__(self, message: str, status_code: int = 400) -> None:
+    def __init__(
+        self, message: str, status_code: int = 400, *, code: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,13 @@ def validate_docx(path: Path) -> None:
             ):
                 raise DocumentError("DOCX exceeds the expanded package limit.")
             names = {member.filename for member in members}
+            if any(
+                PurePosixPath(name).is_absolute()
+                or ".." in PurePosixPath(name).parts
+                or "\\" in name
+                for name in names
+            ):
+                raise DocumentError("DOCX contains invalid package paths.")
             if not {"[Content_Types].xml", "word/document.xml"} <= names:
                 raise DocumentError("The file is not a Word DOCX document.")
             if len(names) != len(members) or any(m.flag_bits & 1 for m in members):
@@ -105,6 +116,11 @@ def save_upload(upload: BinaryIO, original_name: str | None) -> StoredFile:
     size = 0
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
+        if settings.RELEASE_GUARDS_ENABLED and (
+            disk_usage(target.parent).free
+            < settings.UPLOAD_MIN_FREE_BYTES + settings.MAX_UPLOAD_BYTES
+        ):
+            raise DocumentError("Storage is temporarily unavailable.", 507)
         with target.open("xb") as handle:
             created = True
             while chunk := upload.read(65_536):

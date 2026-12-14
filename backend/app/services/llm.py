@@ -4,6 +4,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypeVar
 from uuid import UUID
 
 import httpx
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
 from app.document_schemas import DocumentSummary, ModelResponseMetadata, ModelUsage
+from app.services.release_policy import account_model, current_model_actor
 
 logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = (
@@ -120,9 +122,31 @@ def _record_validation_response(
         )
 
 
+JsonResult = TypeVar("JsonResult", bound=BaseModel)
+
+
 def summarize_document(
     text: str, *, task_id: UUID | None = None, attempt: int = 0
 ) -> DocumentSummary:
+    summary, metadata = complete_json(
+        SYSTEM_PROMPT,
+        {"document": text},
+        DocumentSummary,
+        task_id=task_id,
+        attempt=attempt,
+    )
+    summary._model_response = metadata
+    return summary
+
+
+def complete_json(
+    prompt: str,
+    data: dict[str, object],
+    schema: type[JsonResult],
+    *,
+    task_id: UUID | None = None,
+    attempt: int = 0,
+) -> tuple[JsonResult, ModelResponseMetadata]:
     key, model = settings.OPENAI_API_KEY, settings.OPENAI_MODEL
     if key is None or not key.get_secret_value().strip() or not model:
         raise LLMError(
@@ -132,10 +156,10 @@ def summarize_document(
     payload: dict[str, object] = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": prompt},
             {
                 "role": "user",
-                "content": json.dumps({"document": text}, ensure_ascii=False),
+                "content": json.dumps(data, ensure_ascii=False),
             },
         ],
         "response_format": {"type": "json_object"},
@@ -148,65 +172,76 @@ def summarize_document(
         payload["thinking"] = {"type": "disabled"}
 
     url = str(settings.OPENAI_BASE_URL).rstrip("/") + "/chat/completions"
-    slot = _reserve_validation_request(task_id, attempt)
-    try:
-        response = httpx.post(
-            url,
-            headers={"Authorization": f"Bearer {key.get_secret_value()}"},
-            json=payload,
-            timeout=settings.LLM_TIMEOUT,
-            follow_redirects=False,
-        )
-    except httpx.TimeoutException:
-        _record_validation_response(slot, error="timeout")
-        raise TransientLLMError("Model service timed out.") from None
-    except httpx.TransportError:
-        _record_validation_response(slot, error="transport")
-        raise TransientLLMError("Model service is temporarily unreachable.") from None
-
-    code = response.status_code
-    if not response.is_success:
-        _record_validation_response(slot, status=code)
-        if code in {408, 429} or code >= 500:
-            raise TransientLLMError("Model service is temporarily unavailable.")
-        if code == 401:
-            raise LLMError("Model authentication failed (HTTP 401). Check the API key.")
-        if code == 402:
-            raise LLMError("Model provider balance is insufficient (HTTP 402).")
-        if code in {400, 422}:
-            raise LLMError(
-                f"Model provider rejected the request parameters (HTTP {code})."
+    actor, kind, related_task = current_model_actor()
+    with account_model(actor, kind, payload, related_task) as accounting:
+        slot = _reserve_validation_request(task_id, attempt)
+        try:
+            response = httpx.post(
+                url,
+                headers={"Authorization": f"Bearer {key.get_secret_value()}"},
+                json=payload,
+                timeout=settings.LLM_TIMEOUT,
+                follow_redirects=False,
             )
-        raise LLMError(
-            "Model service rejected the request. Check model and credentials."
+        except httpx.TimeoutException:
+            _record_validation_response(slot, error="timeout")
+            raise TransientLLMError("Model service timed out.") from None
+        except httpx.TransportError:
+            _record_validation_response(slot, error="transport")
+            raise TransientLLMError(
+                "Model service is temporarily unreachable."
+            ) from None
+
+        code = response.status_code
+        if not response.is_success:
+            _record_validation_response(slot, status=code)
+            if code in {408, 429} or code >= 500:
+                raise TransientLLMError("Model service is temporarily unavailable.")
+            if code == 401:
+                raise LLMError(
+                    "Model authentication failed (HTTP 401). Check the API key."
+                )
+            if code == 402:
+                raise LLMError("Model provider balance is insufficient (HTTP 402).")
+            if code in {400, 422}:
+                raise LLMError(
+                    f"Model provider rejected the request parameters (HTTP {code})."
+                )
+            raise LLMError(
+                "Model service rejected the request. Check model and credentials."
+            )
+
+        try:
+            completion = Completion.model_validate_json(response.content)
+        except ValidationError:
+            _record_validation_response(slot, status=code)
+            raise LLMError(
+                "Model service returned invalid or incomplete JSON."
+            ) from None
+
+        if accounting:
+            accounting.usage = completion.usage
+        choice = completion.choices[0] if completion.choices else None
+        metadata = ModelResponseMetadata(
+            model=completion.model,
+            usage=completion.usage,
+            finish_reason=choice.finish_reason if choice else None,
         )
-
-    try:
-        completion = Completion.model_validate_json(response.content)
-    except ValidationError:
-        _record_validation_response(slot, status=code)
-        raise LLMError("Model service returned invalid or incomplete JSON.") from None
-
-    choice = completion.choices[0] if completion.choices else None
-    metadata = ModelResponseMetadata(
-        model=completion.model,
-        usage=completion.usage,
-        finish_reason=choice.finish_reason if choice else None,
-    )
-    _record_validation_response(slot, status=code, metadata=metadata)
-    if choice is not None and choice.finish_reason == "length":
-        raise LLMError("Model output reached the token limit before completion.")
-    if choice is not None and choice.finish_reason not in {None, "stop"}:
-        raise LLMError("Model output did not finish normally.")
-    if (
-        choice is None
-        or not choice.message.content
-        or not choice.message.content.strip()
-    ):
-        raise LLMError("Model service returned empty content.")
-    try:
-        summary = DocumentSummary.model_validate_json(choice.message.content)
-    except ValidationError:
-        raise LLMError("Model service returned invalid or incomplete JSON.") from None
-    summary._model_response = metadata
-    return summary
+        _record_validation_response(slot, status=code, metadata=metadata)
+        if choice is not None and choice.finish_reason == "length":
+            raise LLMError("Model output reached the token limit before completion.")
+        if choice is not None and choice.finish_reason not in {None, "stop"}:
+            raise LLMError("Model output did not finish normally.")
+        if (
+            choice is None
+            or not choice.message.content
+            or not choice.message.content.strip()
+        ):
+            raise LLMError("Model service returned empty content.")
+        try:
+            parsed = schema.model_validate_json(choice.message.content)
+        except ValidationError:
+            raise LLMError(
+                "Model service returned invalid or incomplete JSON."
+            ) from None
+        return parsed, metadata

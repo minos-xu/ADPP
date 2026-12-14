@@ -1,31 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router"
 
-import useAuth from "@/hooks/useAuth"
+import { Workspace } from "@/components/workspace/Workspace"
 
 export const Route = createFileRoute("/_layout/")({
-  component: Dashboard,
-  head: () => ({
-    meta: [
-      {
-        title: "Dashboard - FastAPI Template",
-      },
-    ],
-  }),
+  validateSearch: (search: Record<string, unknown>): { view?: "runs" } =>
+    search.view === "runs" ? { view: "runs" } : {},
+  component: WorkspaceRoute,
+  head: () => ({ meta: [{ title: "ADPP Workspace · 文档工作台" }] }),
 })
 
-function Dashboard() {
-  const { user: currentUser } = useAuth()
-
+function WorkspaceRoute() {
+  const { view } = Route.useSearch()
+  const navigate = Route.useNavigate()
   return (
-    <div>
-      <div>
-        <h1 className="text-2xl truncate max-w-sm">
-          Hi, {currentUser?.full_name || currentUser?.email} 👋
-        </h1>
-        <p className="text-muted-foreground">
-          Welcome back, nice to see you again!!!
-        </p>
-      </div>
-    </div>
+    <Workspace
+      historyOpen={view === "runs"}
+      onWorkspace={() => void navigate({ search: {} })}
+    />
   )
 }

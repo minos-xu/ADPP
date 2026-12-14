@@ -8,11 +8,12 @@ import {
   type UserRegister,
   UsersService,
 } from "@/client"
+import { accessToken, clearIdentity } from "@/lib/session"
 import { handleError } from "@/utils"
 import useCustomToast from "./useCustomToast"
 
 const isLoggedIn = () => {
-  return localStorage.getItem("access_token") !== null
+  return accessToken() !== null
 }
 
 const useAuth = () => {
@@ -20,7 +21,11 @@ const useAuth = () => {
   const queryClient = useQueryClient()
   const { showErrorToast } = useCustomToast()
 
-  const { data: user } = useQuery<UserPublic | null, Error>({
+  const {
+    data: user,
+    error: userError,
+    refetch: reloadUser,
+  } = useQuery<UserPublic | null, Error>({
     queryKey: ["currentUser"],
     queryFn: UsersService.readUserMe,
     enabled: isLoggedIn(),
@@ -42,6 +47,7 @@ const useAuth = () => {
     const response = await LoginService.loginAccessToken({
       formData: data,
     })
+    clearIdentity(queryClient)
     localStorage.setItem("access_token", response.access_token)
   }
 
@@ -54,8 +60,8 @@ const useAuth = () => {
   })
 
   const logout = () => {
-    localStorage.removeItem("access_token")
-    navigate({ to: "/login" })
+    clearIdentity(queryClient)
+    window.location.replace("/login")
   }
 
   return {
@@ -63,6 +69,8 @@ const useAuth = () => {
     loginMutation,
     logout,
     user,
+    userError,
+    reloadUser,
   }
 }
 

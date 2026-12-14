@@ -1,0 +1,34 @@
+# Use together with compose.mvp.yml and compose.mvp.mock.yml. All inference is local mock HTTP.
+name: adpp-rag-mock
+
+x-rag-env: &rag-env
+  OPENAI_API_KEY: mock-key-not-a-secret
+  OPENAI_MODEL: mock-document-model
+  OPENAI_BASE_URL: http://mock-llm:8080/v1
+  NO_PROXY: mock-llm,localhost,127.0.0.1
+  RAG_EMBEDDING_BACKEND: api
+  RAG_EMBEDDING_BASE_URL: http://mock-llm:8080/v1
+  RAG_EMBEDDING_API_KEY: ""
+  RAG_EMBEDDING_MODEL: mock-rag
+  RAG_EMBEDDING_DIMENSION: "2"
+
+services:
+  db:
+    ports: !override
+      - "127.0.0.1:55440:5432"
+  redis:
+    ports: !override
+      - "127.0.0.1:56383:6379"
+  migrate:
+    image: adpp-rag-backend:local
+  backend:
+    image: adpp-rag-backend:local
+    environment: *rag-env
+    ports: !override
+      - "127.0.0.1:8003:8000"
+    depends_on:
+      mock-llm:
+        condition: service_healthy
+  worker:
+    image: adpp-rag-backend:local
+    environment: *rag-env

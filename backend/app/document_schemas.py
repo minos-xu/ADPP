@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints
 
-from app.models import ProcessingStatus
+from app.models import Document, DocumentVisibility, ProcessingStatus, ProcessingTask
 
 
 class DocumentPublic(BaseModel):
@@ -13,8 +13,19 @@ class DocumentPublic(BaseModel):
     content_type: str
     file_size: int
     status: ProcessingStatus
+    visibility: DocumentVisibility
+    rag_index_status: str
+    rag_index_error: str | None
+    rag_index_truncated: bool
     created_at: datetime
     updated_at: datetime
+
+    @classmethod
+    def from_document(cls, document: Document) -> "DocumentPublic":
+        public = cls.model_validate(document, from_attributes=True)
+        if document.visibility == DocumentVisibility.PUBLIC and public.rag_index_error:
+            public.rag_index_error = "Document indexing failed."
+        return public
 
 
 class DocumentsPublic(BaseModel):
@@ -85,6 +96,21 @@ class TaskPublic(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+    @classmethod
+    def from_task(
+        cls, task: ProcessingTask, *, visibility: str, can_maintain: bool
+    ) -> "TaskPublic":
+        data = task.model_dump()
+        if visibility == DocumentVisibility.PUBLIC:
+            data["error_message"] = (
+                "Document processing encountered an error."
+                if task.error_message
+                else None
+            )
+            if not can_maintain:
+                data["result_json"] = None
+        return cls.model_validate(data)
 
 
 class TasksPublic(BaseModel):

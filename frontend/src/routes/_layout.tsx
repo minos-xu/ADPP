@@ -1,4 +1,9 @@
-import { createFileRoute, Outlet, redirect } from "@tanstack/react-router"
+import {
+  createFileRoute,
+  Outlet,
+  redirect,
+  useRouterState,
+} from "@tanstack/react-router"
 
 import { Footer } from "@/components/Common/Footer"
 import AppSidebar from "@/components/Sidebar/AppSidebar"
@@ -21,6 +26,10 @@ export const Route = createFileRoute("/_layout")({
 })
 
 function Layout() {
+  const isWorkspace = useRouterState({
+    select: (state) => state.location.pathname === "/",
+  })
+  if (isWorkspace) return <Outlet />
   return (
     <SidebarProvider>
       <AppSidebar />

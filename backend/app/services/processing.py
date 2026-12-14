@@ -6,14 +6,28 @@ from uuid import UUID
 
 from kombu.exceptions import KombuError
 from redis.exceptions import RedisError
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.celery_app import publish_processing_task
-from app.document_crud import get_owned_document, lock_processing_pair
+from app.core.config import settings
+from app.document_crud import lock_processing_pair
 from app.document_schemas import TaskSubmitted
-from app.models import Document, ProcessingStatus, ProcessingTask, get_datetime_utc
+from app.models import (
+    Document,
+    DocumentVisibility,
+    ProcessingStatus,
+    ProcessingTask,
+    get_datetime_utc,
+)
+from app.services.document_access import (
+    get_active_actor,
+    require_document_maintenance,
+    require_upload_visibility,
+)
 from app.services.documents import DocumentError, discard_file, save_upload
+from app.services.rag.indexing import IndexUpdate, apply_index_update
 
 logger = logging.getLogger(__name__)
 PUBLISH_ERRORS = (KombuError, RedisError, OSError)
@@ -48,6 +62,7 @@ def transition_task(
     status: ProcessingStatus,
     error: str | None = None,
     result: dict[str, object] | None = None,
+    rag_index: IndexUpdate | None = None,
 ) -> bool:
     pair = lock_processing_pair(session, task_id)
     if pair is None:
@@ -59,6 +74,8 @@ def transition_task(
     if status == ProcessingStatus.PENDING:
         task.retry_count += 1
     set_processing_state(document, task, status, error=error, result=result)
+    if rag_index is not None:
+        apply_index_update(session, document, rag_index)
     session.commit()
     return True
 
@@ -93,10 +110,15 @@ def create_document(
     owner_id: UUID,
     upload: BinaryIO,
     filename: str | None,
+    *,
+    visibility: DocumentVisibility = DocumentVisibility.PRIVATE,
 ) -> TaskSubmitted:
+    visibility = DocumentVisibility(visibility)
+    require_upload_visibility(get_active_actor(session, owner_id), visibility)
     stored = save_upload(upload, filename)
     document = Document(
         owner_id=owner_id,
+        visibility=visibility.value,
         filename=stored.filename,
         storage_key=stored.storage_key,
         content_type=stored.content_type,
@@ -105,11 +127,26 @@ def create_document(
     task = ProcessingTask(document_id=document.id)
     task_id, document_id, celery_id = task.id, document.id, task.celery_task_id
     try:
+        # Serialize with account deletion and recheck the role after file I/O.
+        require_upload_visibility(
+            get_active_actor(
+                session, owner_id, lock=True, exclusive=settings.RELEASE_GUARDS_ENABLED
+            ),
+            visibility,
+        )
+        if settings.RELEASE_GUARDS_ENABLED:
+            occupied = session.exec(
+                select(func.coalesce(func.sum(Document.file_size), 0)).where(
+                    Document.owner_id == owner_id
+                )
+            ).one()
+            if occupied + stored.file_size > settings.UPLOAD_MAX_TOTAL_BYTES:
+                raise DocumentError("Document storage quota exceeded.", 413)
         session.add(document)
         session.flush()
         session.add(task)
         session.commit()
-    except SQLAlchemyError:
+    except (DocumentError, SQLAlchemyError):
         session.rollback()
         discard_file(stored.storage_key)
         raise
@@ -119,9 +156,7 @@ def create_document(
 def retry_document(
     session: Session, owner_id: UUID, document_id: UUID
 ) -> TaskSubmitted:
-    document = get_owned_document(session, document_id, owner_id, lock=True)
-    if document is None:
-        raise DocumentError("Document not found.", 404)
+    document = require_document_maintenance(session, document_id, owner_id, lock=True)
     if document.status != ProcessingStatus.FAILED:
         raise DocumentError("Only failed documents can be retried.", 409)
 
@@ -134,9 +169,7 @@ def retry_document(
 
 
 def delete_document(session: Session, owner_id: UUID, document_id: UUID) -> None:
-    document = get_owned_document(session, document_id, owner_id, lock=True)
-    if document is None:
-        raise DocumentError("Document not found.", 404)
+    document = require_document_maintenance(session, document_id, owner_id, lock=True)
     if document.status == ProcessingStatus.RUNNING:
         raise DocumentError("Cannot delete a document while it is running.", 409)
 

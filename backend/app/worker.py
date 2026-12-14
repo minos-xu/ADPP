@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from billiard.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from app.core.celery_app import (
@@ -24,6 +25,10 @@ from app.services.processing import (
     set_processing_state,
     transition_task,
 )
+from app.services.rag.indexing import IndexUpdate, prepare_index
+from app.services.reading import store_processing_snapshot
+from app.services.reading_text import extract_reading_text
+from app.services.release_policy import PolicyDenied, model_actor
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +38,7 @@ class WorkInput:
     storage_key: str
     content_type: str
     celery_id: UUID
+    owner_id: UUID | None = None
 
 
 def claim_document(task_id: UUID, attempt: int) -> WorkInput | None:
@@ -45,7 +51,10 @@ def claim_document(task_id: UUID, attempt: int) -> WorkInput | None:
             return None
 
         work = WorkInput(
-            document.storage_key, document.content_type, task.celery_task_id
+            document.storage_key,
+            document.content_type,
+            task.celery_task_id,
+            document.owner_id,
         )
         set_processing_state(document, task, ProcessingStatus.RUNNING)
         session.commit()
@@ -59,6 +68,7 @@ def _finish(
     *,
     error: str | None = None,
     result: dict[str, object] | None = None,
+    rag_index: IndexUpdate | None = None,
 ) -> None:
     with Session(engine) as session:
         transition_task(
@@ -69,6 +79,7 @@ def _finish(
             status=status,
             error=error,
             result=result,
+            rag_index=rag_index,
         )
 
 
@@ -114,24 +125,34 @@ def process_document(task_id: str, attempt: int = 0) -> None:
         return
 
     try:
-        text, truncated = parse_document(
-            storage_path(work.storage_key),
-            work.content_type,
-            settings.LLM_MAX_INPUT_CHARS,
+        path = storage_path(work.storage_key)
+        snapshot = extract_reading_text(path, work.content_type)
+        if not store_processing_snapshot(identifier, attempt, snapshot):
+            return
+        summary_limit = settings.LLM_MAX_INPUT_CHARS
+        index_enabled = settings.RAG_EMBEDDING_BACKEND != "disabled"
+        extracted, extraction_truncated = parse_document(
+            path, work.content_type, summary_limit
         )
-        summary = (
-            summarize_document(text, task_id=identifier, attempt=attempt)
-            if settings.LLM_VALIDATION_RUN_ID is not None
-            else summarize_document(text)
-        )
+        text = extracted[:summary_limit].strip()
+        truncated = extraction_truncated or len(extracted) > summary_limit
+        with model_actor(work.owner_id, "document:summary", identifier):
+            summary = (
+                summarize_document(text, task_id=identifier, attempt=attempt)
+                if settings.LLM_VALIDATION_RUN_ID is not None
+                else summarize_document(text)
+            )
         result = ProcessingResult(
             **summary.model_dump(),
             input_characters=len(text),
             input_truncated=truncated,
             llm=summary.model_response,
         )
+        rag_index = prepare_index(snapshot) if index_enabled else None
     except TransientLLMError as exc:
         _schedule_retry(identifier, work, attempt, str(exc))
+    except PolicyDenied as exc:
+        _finish(identifier, attempt, ProcessingStatus.FAILED, error=exc.code)
     except (DocumentError, LLMError) as exc:
         _finish(identifier, attempt, ProcessingStatus.FAILED, error=str(exc))
     except SoftTimeLimitExceeded:
@@ -148,9 +169,25 @@ def process_document(task_id: str, attempt: int = 0) -> None:
         )
         raise RuntimeError("Unexpected processing error.") from None
     else:
-        _finish(
-            identifier, attempt, ProcessingStatus.SUCCEEDED, result=result.model_dump()
-        )
+        try:
+            _finish(
+                identifier,
+                attempt,
+                ProcessingStatus.SUCCEEDED,
+                result=result.model_dump(),
+                rag_index=rag_index,
+            )
+        except SQLAlchemyError:
+            if rag_index is None:
+                raise
+            logger.warning("RAG index transaction failed for task %s", identifier)
+            _finish(
+                identifier,
+                attempt,
+                ProcessingStatus.SUCCEEDED,
+                result=result.model_dump(),
+                rag_index=IndexUpdate(error="Could not persist the RAG index."),
+            )
 
 
 process_document_task = celery_app.task(name=PROCESS_DOCUMENT_TASK)(process_document)
