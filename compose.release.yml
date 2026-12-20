@@ -44,7 +44,7 @@ services:
       retries: 20
 
   redis:
-    image: ${ADPP_REDIS_IMAGE:-redis:7-alpine}
+    image: ${ADPP_REDIS_IMAGE:-redis:8-alpine}
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory", "100mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis:/data
