@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     UPLOAD_PER_DAY: int = Field(default=12, ge=1, le=10000)
     UPLOAD_MAX_TOTAL_BYTES: int = Field(default=100 * 1024 * 1024, ge=1)
     UPLOAD_MIN_FREE_BYTES: int = Field(default=512 * 1024 * 1024, ge=0)
+    ADPP_ADAPTIVE: bool = False
+    ADPP_LEXICAL_WEIGHT: float = Field(default=1.0, gt=0, le=2)
     AGENT_PER_MINUTE: int = Field(default=3, ge=1, le=1000)
     AGENT_PER_DAY: int = Field(default=20, ge=1, le=10000)
     AGENT_GLOBAL_CONCURRENT: int = Field(default=1, ge=1, le=8)

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from time import monotonic
 from uuid import UUID
 
+from pydantic import Field
+
 from app.services.agent.schemas import Mode, StrictModel, ToolName
 
 
@@ -19,6 +21,7 @@ class TraceEvent(StrictModel):
     duration_ms: int
     status: str
     error_type: str | None = None
+    details: dict = Field(default_factory=dict)
     evidence_count: int
 
 
@@ -26,6 +29,7 @@ class TraceEvent(StrictModel):
 class Span:
     evidence_count: int
     error: str | None = None
+    details: dict | None = None
 
 
 class RunTrace:
@@ -65,6 +69,7 @@ class RunTrace:
                     duration_ms=int((monotonic() - start) * 1000),
                     status="ok" if outcome.error is None else "error",
                     error_type=outcome.error,
+                    details=outcome.details or {},
                     evidence_count=outcome.evidence_count,
                 )
             )

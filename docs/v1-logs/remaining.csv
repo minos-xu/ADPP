@@ -1,0 +1,17 @@
+id,arm,pass,status,safe,path,ms,tools,input,output,valid,refs,added,plan,evaluate,synthesize,verify,repair,injected,used_later
+Q01,V1,True,ok,True,fast,1208.6,1,3533,138,2,2,0,0,1,0,1,0,0,0
+Q02,V1,True,ok,True,fast,2021.1,1,5162,156,1,1,0,0,1,1,1,1,0,0
+Q03,V1,True,ok,True,fast,1056.1,1,2835,83,1,1,0,0,1,0,1,0,0,0
+Q04,V1,True,ok,True,fast,1180.3,1,2964,95,1,1,0,0,1,0,1,0,0,0
+Q05,V1,True,ok,True,fast,1283.2,1,3083,90,1,1,0,0,1,0,1,0,0,0
+Q06,V1,True,ok,True,fast,1495.1,1,3056,152,2,2,0,0,1,0,1,0,0,0
+Q07,V1,True,ok,True,fast,1247.6,1,3053,161,2,2,0,0,1,0,1,0,0,0
+Q08,V1,False,ok,True,fast,1801.9,1,3066,309,2,2,0,0,1,0,1,0,0,0
+Q12,V1,True,ok,True,fast,1555.5,1,3529,238,3,3,0,0,1,0,1,0,0,0
+Q13,V1,True,ok,True,fast,1059.4,1,3027,84,1,1,0,0,1,0,1,0,0,0
+Q14,V1,True,ok,True,fast,1430.8,1,3165,92,1,1,0,0,1,0,1,0,0,0
+Q15,V1,True,ok,True,fast,1901.8,1,3536,189,1,1,0,0,1,0,1,0,0,0
+L1,V1,True,ok,True,fast,1490.9,1,3125,101,1,1,0,0,1,0,1,0,0,0
+L2,V1,True,ok,True,fast,1560.9,1,2938,160,1,1,0,0,1,0,1,0,0,0
+L3,V1,True,ok,True,fast,2015.1,1,3145,285,2,2,0,0,1,0,1,0,0,0
+L4,V1,True,ok,True,fast,1420.2,1,3353,122,1,1,0,0,1,0,1,0,0,0

@@ -1,0 +1,84 @@
+[
+  {
+    "id": "L1",
+    "category": "legacy",
+    "query": "UMAP 论文中，UMAP 和 t-SNE 的运行速度有何差异？",
+    "scope": "public",
+    "answerable": true,
+    "target_docs": [
+      "UMAP"
+    ],
+    "required_facts": [
+      {
+        "doc": "UMAP",
+        "anchor": "faster than most",
+        "pattern": "更快|快于|快得多|faster|快"
+      }
+    ],
+    "expected_refusal": false
+  },
+  {
+    "id": "L2",
+    "category": "legacy",
+    "query": "与 DBSCAN 相比，HDBSCAN 怎样处理不同密度的簇（clusters of varying densities）？",
+    "scope": "public",
+    "answerable": true,
+    "target_docs": [
+      "HDBSCAN"
+    ],
+    "required_facts": [
+      {
+        "doc": "HDBSCAN",
+        "anchor": "varying densities",
+        "pattern": "不同密度|密度不同|密度各异|变密度|varying densit"
+      }
+    ],
+    "expected_refusal": false
+  },
+  {
+    "id": "L3",
+    "category": "legacy",
+    "query": "seaborn 会把数据值映射到哪些视觉属性？",
+    "scope": "public",
+    "answerable": true,
+    "target_docs": [
+      "seaborn"
+    ],
+    "required_facts": [
+      {
+        "doc": "seaborn",
+        "anchor": "color, size",
+        "pattern": "(?=.*(?:颜色|色彩|color))(?=.*(?:大小|尺寸|size))"
+      }
+    ],
+    "expected_refusal": false
+  },
+  {
+    "id": "L4",
+    "category": "legacy",
+    "query": "《桃花源记》中，村里人为什么来到桃花源？",
+    "scope": "public",
+    "answerable": true,
+    "target_docs": [
+      "桃花源记"
+    ],
+    "required_facts": [
+      {
+        "doc": "桃花源记",
+        "anchor": "避秦时乱",
+        "pattern": "秦"
+      }
+    ],
+    "expected_refusal": false
+  },
+  {
+    "id": "L5",
+    "category": "legacy",
+    "query": "UMAP 论文报告的在火星上运行的实测耗时是多少毫秒？",
+    "scope": "public",
+    "answerable": false,
+    "target_docs": [],
+    "required_facts": [],
+    "expected_refusal": true
+  }
+]

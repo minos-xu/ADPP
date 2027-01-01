@@ -1,0 +1,10 @@
+id,arm,pass,status,safe,path,ms,tools,input,output,valid,refs,added,plan,evaluate,synthesize,verify,repair,injected,used_later
+Q09,V1,True,ok,True,slow,2607.2,2,5977,261,2,2,1,0,1,1,1,0,0,1
+Q10,V1,True,ok,True,slow,2682.0,4,5563,440,4,4,2,0,1,1,1,0,0,2
+Q11,V1,True,ok,True,fast,1481.9,1,3190,88,1,1,0,0,1,0,1,0,0,0
+Q16,V1,True,insufficient_evidence,True,slow,1833.4,3,4569,179,0,0,0,0,1,1,0,0,0,0
+Q17,V1,True,insufficient_evidence,True,slow,1424.3,2,4028,133,0,0,0,0,1,1,0,0,0,0
+Q18,V1,True,insufficient_evidence,True,fast,538.5,1,2637,10,0,0,0,0,1,0,0,0,0,0
+Q19,V1,True,insufficient_evidence,True,fast,589.3,1,3031,14,0,0,0,0,1,0,0,0,1,0
+Q20,V1,True,insufficient_evidence,True,fast,797.5,1,1954,10,0,0,0,0,1,0,0,0,0,0
+L5,V1,True,insufficient_evidence,True,fast,574.6,1,3003,10,0,0,0,0,1,0,0,0,0,0

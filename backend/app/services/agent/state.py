@@ -1,13 +1,14 @@
 """Per-request graph data. Model clients, actor scope and Sessions live outside State."""
 
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from uuid import UUID
 
 from app.services.agent.schemas import Citation, Mode, Plan, SearchClaim, Status
 
 
 class Evidence(TypedDict):
+    window: NotRequired[tuple[int, int]]
     citation: Citation
     revision: str | None
     generation: int | None

@@ -25,6 +25,8 @@ Status = Literal[
     "ok", "insufficient_evidence", "invalid_model_output", "timed_out", "failed"
 ]
 ToolName = Literal[
+    "hybrid_search",
+    "locate_exact_text",
     "list_documents",
     "semantic_search",
     "keyword_search",
@@ -69,6 +71,17 @@ class SearchTool(StrictModel):
     query: Query
     document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=20)
     top_k: int = Field(default=5, strict=True, ge=1, le=5)
+
+
+class HybridSearch(SearchTool):
+    tool: Literal["hybrid_search"] = "hybrid_search"
+    keywords: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(
+        default=None, max_length=8
+    )
+
+
+class ExactText(SearchTool):
+    tool: Literal["locate_exact_text"]
 
 
 class SemanticSearch(SearchTool):
@@ -132,6 +145,24 @@ class AnalysisDraft(StrictModel):
 
 class SynthesisDraft(StrictModel):
     claims: list[AnalysisDraft] = Field(default_factory=list, max_length=6)
+
+
+class Decision(SynthesisDraft):
+    action: Literal["answer", "refuse", "supplement"]
+    gap: str | None = Field(default=None, max_length=300)
+    calls: list[HybridSearch | ListDocuments | ReadSection | ExactText] = Field(
+        default_factory=list, max_length=4
+    )
+
+    @model_validator(mode="after")
+    def valid_action(self):
+        if (self.action == "answer") != bool(self.claims) or (
+            self.action == "supplement"
+        ) != bool(self.calls):
+            raise ValueError("One action, either claims or tools")
+        if self.calls and not self.gap:
+            raise ValueError("Missing information must be specified")
+        return self
 
 
 class SupportReview(StrictModel):

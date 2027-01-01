@@ -12,8 +12,10 @@ from sqlalchemy import (
     Index,
     Text,
     UniqueConstraint,
+    event,
+    func,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL, TSVECTOR
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -349,6 +351,7 @@ class DocumentChunk(SQLModel, table=True):
             "chunk_index >= 0 AND start_offset >= 0 AND end_offset > start_offset",
             name="ck_chunk_offsets",
         ),
+        Index("ix_chunk_search_tsv", "search_tsv", postgresql_using="gin"),
         Index("ix_chunk_owner_model", "owner_id", "embedding_model"),
         CheckConstraint(
             "(text_revision IS NULL) = (segment_id IS NULL)",
@@ -360,6 +363,9 @@ class DocumentChunk(SQLModel, table=True):
     document_id: uuid.UUID
     owner_id: uuid.UUID
     chunk_index: int
+    search_tsv: str | None = Field(
+        default=None, sa_column=Column(TSVECTOR(), nullable=True)
+    )
     content: str = Field(sa_type=Text)
     start_offset: int
     end_offset: int
@@ -381,16 +387,33 @@ class AgentRun(SQLModel, table=True):
     )
 
     id: uuid.UUID = Field(primary_key=True)
-    owner_id: uuid.UUID = Field(foreign_key="user.id", nullable=False, ondelete="CASCADE")
+    owner_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+    )
     mode: str = Field(max_length=6)
     query: str = Field(max_length=500)
     status: str = Field(max_length=32)
     scope_json: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
     sources_json: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
     result_json: dict[str, object] = Field(sa_column=Column(JSONB, nullable=False))
+    trace_v1_json: list[dict[str, object]] | None = Field(
+        default=None, sa_column=Column(JSONB, nullable=True)
+    )
     trace_json: list[dict[str, object]] = Field(sa_column=Column(JSONB, nullable=False))
     duration_ms: int
     tool_call_count: int
     error_code: str | None = Field(default=None, max_length=40)
-    created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
-    completed_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    created_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    completed_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
+@event.listens_for(DocumentChunk, "before_insert")
+@event.listens_for(DocumentChunk, "before_update")
+def _index_terms(mapper, connection, target):
+    from app.services.rag.lexical import terms
+
+    target.search_tsv = func.to_tsvector("simple", " ".join(terms(target.content)))

@@ -400,12 +400,13 @@ export type TraceEvent = {
     run_id: string;
     mode: 'search' | 'locate';
     node_name: string;
-    tool_name?: ('list_documents' | 'semantic_search' | 'keyword_search' | 'read_document_section' | 'get_document_location' | null);
+    tool_name?: ('hybrid_search' | 'locate_exact_text' | 'list_documents' | 'semantic_search' | 'keyword_search' | 'read_document_section' | 'get_document_location' | null);
     retrieval_round: number;
     tool_call_count: number;
     duration_ms: number;
     status: string;
     error_type?: (string | null);
+    details?: Record<string, unknown>;
     evidence_count: number;
 };
 

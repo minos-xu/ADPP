@@ -568,7 +568,12 @@ def test_timeout_and_invalid_planner_response(
         corpus.alice, BrokenModel(), budget=AgentBudget(model_seconds=0.02)
     )
     assert execution.result.status == status, execution.trace
-    assert execution.result.tool_call_count == 0
+    # Deployed badcase-p0 validates the fallback and spends two tools only for invalid JSON.
+    assert execution.result.tool_call_count == (2 if failure == "invalid" else 0)
+    if failure == "invalid":
+        assert any(
+            e.error_type == "invalid_initial_plan_fallback" for e in execution.trace
+        )
     assert "DO_NOT_LOG" not in str(execution.trace)
 
 

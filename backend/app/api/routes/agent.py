@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from threading import Lock
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from anyio import CancelScope
@@ -111,7 +111,7 @@ def save_execution(
 
 
 async def execute(
-    body: AgentInput, mode: Mode, actor: UUID, model: AgentModel
+    body: AgentInput, mode: Mode, actor: UUID, model: AgentModel, response: Response
 ) -> history.RunDetail:
     if mode == "search" and body.match_mode == "literal":
         raise HTTPException(422, {"code": "invalid_match_mode"}, headers=NO_STORE)
@@ -119,7 +119,14 @@ async def execute(
     async with reserve_request(actor):
         started = get_datetime_utc()
         try:
-            run = await DocumentAgent(_tools, model, synthesis=True).run(actor, request)
+            run_id = uuid4()
+            response.headers["X-ADPP-Run-Id"] = str(run_id)
+            run = await DocumentAgent(
+                _tools,
+                model,
+                synthesis=True,
+                adaptive=(settings.ADPP_ADAPTIVE and mode == "search"),
+            ).run(actor, request, run_id=run_id)
         except ScopeDenied:
             raise missing() from None
         return await run_in_threadpool(save_execution, actor, request, started, run)
@@ -130,7 +137,7 @@ async def search(
     body: AgentInput, actor: Actor, model: Model, response: Response
 ) -> history.RunDetail:
     response.headers.update(NO_STORE)
-    return await execute(body, "search", actor, model)
+    return await execute(body, "search", actor, model, response)
 
 
 @router.post("/locate")
@@ -138,7 +145,7 @@ async def locate(
     body: AgentInput, actor: Actor, model: Model, response: Response
 ) -> history.RunDetail:
     response.headers.update(NO_STORE)
-    return await execute(body, "locate", actor, model)
+    return await execute(body, "locate", actor, model, response)
 
 
 @router.get("/runs")
