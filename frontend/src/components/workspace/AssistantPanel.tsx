@@ -14,6 +14,19 @@ import { accessToken } from "@/lib/session"
 import { AgentResults } from "./AgentResults"
 import { agent, agentError } from "./api"
 
+const examples = [
+  "UMAP 论文中，UMAP 和 t-SNE 的运行速度有何差异？",
+  "《桃花源记》中，村里人为什么来到桃花源？",
+  "与 DBSCAN 相比，HDBSCAN 怎样处理不同密度的簇（clusters of varying densities）？",
+  "《醉翁亭记》中，太守为什么自号醉翁？",
+  "seaborn 会把数据值映射到哪些视觉属性？",
+  "UMAP 能把新数据映射到已训练的嵌入空间（pretrained embedding space）吗？",
+  "《岳阳楼记》中，古仁人何时忧、何时乐？",
+  "HDBSCAN 支持哪种离群点检测（outlier detection）方法？",
+  "《小石潭记》中，作者为什么没有久留？",
+  "seaborn 的多面板图（multiple panels）可以用来比较哪些数据？"
+]
+
 type Scope = "all" | "private" | "public" | "selected"
 const scopeOptions = [
   ["all", "全部可访问文档（公共库 + 我的私人库）"],
@@ -40,10 +53,20 @@ export function AssistantPanel({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [query, setQuery] = useState("")
+  const [pending, setPending] = useState(false)
+  const [exampleIndex, setExampleIndex] = useState(0)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const suggest = tab === "search" && (scope === "all" || scope === "public")
+  const example = examples[exampleIndex]
+  const canFill = suggest && !pending && !query
+  function fillExample() {
+    if (!canFill) return
+    setQuery(example)
+    input.current?.focus()
+  }
   const [matchMode, setMatchMode] = useState<"adaptive" | "literal">("adaptive")
   const [run, setRun] = useState<RunDetail>()
   const [error, setError] = useState("")
-  const [pending, setPending] = useState(false)
   const request = useRef<AbortController>(null)
   useEffect(() => () => request.current?.abort(), [])
   const ids = selected
@@ -69,7 +92,17 @@ export function AssistantPanel({
         },
         controller.signal,
       )
-      if (!controller.signal.aborted && token === accessToken()) setRun(result)
+      if (!controller.signal.aborted && token === accessToken()) {
+        setRun(result)
+        if (suggest && result.status === "ok") {
+          setExampleIndex((n) => (n + 1) % examples.length)
+          setQuery("")
+          requestAnimationFrame(() => {
+            if (document.activeElement === document.body)
+              input.current?.focus({ preventScroll: true })
+          })
+        }
+      }
     } catch (cause) {
       if (!controller.signal.aborted && token === accessToken())
         setError(agentError(cause))
@@ -235,10 +268,19 @@ export function AssistantPanel({
           }}
         >
           <textarea
+            ref={input}
+            onKeyDown={(event) => {
+              if (canFill && event.key === "Tab" && !event.shiftKey &&
+                  !event.altKey && !event.ctrlKey && !event.metaKey &&
+                  !event.nativeEvent.isComposing && !event.repeat) {
+                event.preventDefault()
+                fillExample()
+              }
+            }}
             aria-label={tab === "search" ? "搜索问题" : "文件定位条件"}
             placeholder={
               tab === "search"
-                ? "想了解这些文档中的什么？"
+                ? suggest ? example : "想了解这些文档中的什么？"
                 : matchMode === "literal"
                   ? "输入要在正文中精确匹配的词句…"
                   : "描述需要查找的文件或内容…"
@@ -249,6 +291,12 @@ export function AssistantPanel({
             onChange={(e) => setQuery(e.target.value)}
           />
           <div>
+            {canFill && (
+              <button type="button" className="ws-fill-example" onClick={fillExample}
+                aria-label={"填入示例问题：" + example}>
+                <kbd>Tab</kbd> 填入示例
+              </button>
+            )}
             <span>{query.length} / 500</span>
             <button
               type="submit"
@@ -264,6 +312,9 @@ export function AssistantPanel({
             </button>
           </div>
         </form>
+        {run && !query && suggest && run.status === "ok" && (
+          <p className="ws-answered-query">{run.query}</p>
+        )}
         {pending && (
           <p className="ws-assist-status" role="status">
             正在检索文档…

@@ -23,6 +23,7 @@ from app.services.agent.evidence import (
 from app.services.agent.planner import AgentModel, ModelOutputError
 from app.services.agent.schemas import AnswerDraft, GetLocation, Plan, Status
 from app.services.agent.state import AgentBudget, AgentState
+from app.core.config import settings
 from app.services.agent.synthesis import prepare_claims, review_input, reviewed_claims
 from app.services.agent.tools import AuthorizedScope, DocumentTools, ToolRejected
 from app.services.agent.trace import RunTrace
@@ -95,7 +96,17 @@ async def plan_node(
             plan = Plan.model_validate_json(decision)
         except (ValidationError, ModelOutputError):
             if round_number == 1:
-                raise
+                # Never execute malformed model instructions. Reuse the validated
+                # query within the existing authorized scope and tool budget.
+                span.error = "invalid_initial_plan_fallback"
+                plan = Plan.model_validate({
+                    "action": "tools",
+                    "calls": [
+                        {"tool": tool, "query": state["query"]}
+                        for tool in ("semantic_search", "keyword_search")
+                    ],
+                })
+                return {"plan": plan, "retrieval_round": round_number}
             # Discard the follow-up plan and finalize only the evidence already gathered.
             span.error = "invalid_refinement_plan"
             return {
@@ -260,7 +271,25 @@ async def finalize_node(
                     model_input(state, planning=False),
                     timeout=seconds,
                 )
-            candidates = prepare_claims(raw, state["evidence"])
+            reasons: list[str] = []
+            candidates = prepare_claims(raw, state["evidence"], reasons)
+            failure = reasons[0] if reasons else "review_rejected"
+            if (not candidates and failure in {"quote_mismatch", "unknown_evidence", "number_mismatch"}
+                    and settings.AGENT_MAX_MODEL_REQUESTS >= 5 and await context.still_valid(state)):
+                with context.trace.span("citation_repair", state["retrieval_round"],
+                                        context.attempts, len(state["evidence"])) as repair:
+                    repair.error = failure
+                    payload = model_input(state, planning=False)
+                    payload["repair"] = {"rejected_for": sorted(set(reasons)),
+                        "instruction": "Retry once. Use shorter contiguous exact quotes and the matching evidence IDs. Copy line breaks exactly. Omit unsupported claims and numbers. Return empty claims if unsupported."}
+                    seconds = context.seconds(context.budget.model_seconds)
+                    with fail_after(seconds):
+                        retry = await context.model.complete("synthesize", payload, timeout=seconds)
+                    reasons = []
+                    candidates = prepare_claims(retry, state["evidence"], reasons)
+                    failure = reasons[0] if reasons else "review_rejected"
+                    repair.error = None if candidates else failure
+
             if candidates and await context.still_valid(state):
                 seconds = context.seconds(context.budget.model_seconds)
                 with (
@@ -287,7 +316,7 @@ async def finalize_node(
                         "citations": citations,
                         "answer": "\n".join(claim.text for claim in claims),
                     }
-            span.error = "unsupported_claim"
+            span.error = failure
             return stopped("insufficient_evidence", span.error)
 
         seconds = context.seconds(context.budget.model_seconds)

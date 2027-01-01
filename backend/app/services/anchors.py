@@ -92,6 +92,18 @@ def resolve_anchor(
         )
     start, end = draft.start, draft.end
     if not changed and start is not None and end is not None:
+        # A non-PDF selection can extend into following blocks. Both offsets
+        # remain relative to the first block, including canonical separators.
+        if end > len(text) and segment["kind"] != "page":
+            origin = int(segment["start"])
+            if start >= len(text) or not any(
+                int(part["start"]) < origin + end <= int(part["end"])
+                for part in snapshot.segments_json
+            ):
+                raise DocumentError(
+                    "Invalid selection boundaries.", 422, code="invalid_anchor"
+                )
+            text = snapshot.canonical_text[origin : origin + end]
         if end > len(text) or text[start:end] != draft.quote:
             raise DocumentError(
                 "The selection does not match the reading snapshot.",
@@ -125,7 +137,7 @@ def resolve_anchor(
         suffix=text[end : end + 64] or None,
     )
     return Anchor(
-        **base, resolution="exact", position=_position(segment, text, start, end)
+        **base, resolution="exact", position=_position(segment, text, start, min(end, int(segment["end"]) - int(segment["start"])))
     )
 
 

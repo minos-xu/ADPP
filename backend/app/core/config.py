@@ -90,7 +90,7 @@ class Settings(BaseSettings):
     AGENT_PER_MINUTE: int = Field(default=3, ge=1, le=1000)
     AGENT_PER_DAY: int = Field(default=20, ge=1, le=10000)
     AGENT_GLOBAL_CONCURRENT: int = Field(default=1, ge=1, le=8)
-    AGENT_MAX_MODEL_REQUESTS: int = Field(default=4, ge=1, le=4)
+    AGENT_MAX_MODEL_REQUESTS: int = Field(default=4, ge=1, le=5)
     MODEL_ACCOUNT_REQUESTS: int = Field(default=30, ge=1)
     MODEL_ACCOUNT_TOKENS: int = Field(default=60_000, ge=1)
     MODEL_GLOBAL_REQUESTS: int = Field(default=120, ge=1)

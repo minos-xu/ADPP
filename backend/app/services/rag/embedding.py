@@ -63,9 +63,16 @@ class EmbeddingService:
     def embed_query(self, question: str) -> list[float]:
         if settings.RAG_EMBEDDING_MODEL == "BAAI/bge-small-zh-v1.5":
             question = "为这个句子生成表示以用于检索相关文章：" + question
-        return self.embed_texts([question])[0]
+        if settings.RAG_EMBEDDING_MODEL == "intfloat/multilingual-e5-small":
+            return self._embed(["query: " + question])[0]
+        return self._embed([question])[0]
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        if settings.RAG_EMBEDDING_MODEL == "intfloat/multilingual-e5-small":
+            texts = ["passage: " + t for t in texts]
+        return self._embed(texts)
+
+    def _embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
         output = []

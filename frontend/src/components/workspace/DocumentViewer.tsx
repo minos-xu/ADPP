@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,6 +32,7 @@ import {
   codePoints,
   type NoteMark,
   selectedOffsets,
+  trimReadingRange,
 } from "./anchors"
 import { documents, errorText, noteError, notes, notesKey } from "./api"
 import { NotePopover } from "./NotePopover"
@@ -70,6 +72,7 @@ export function DocumentViewer({
   const [noteSelecting, setNoteSelecting] = useState(false)
   const [note, setNote] = useState<{
     draft: AnchorDraft
+    range: Range
     left: number
     top: number
     pageOnly?: boolean
@@ -83,6 +86,19 @@ export function DocumentViewer({
     noteId?: string
   }>()
   const scroller = useRef<HTMLElement>(null)
+  // Keep the original passage visible when focus moves to the textarea.
+  useLayoutEffect(() => {
+    if (!note || !CSS.highlights || typeof Highlight === "undefined") return
+    const highlight = new Highlight(note.range)
+    CSS.highlights.set("ws-note-draft", highlight)
+    const selection = window.getSelection()
+    if (selection && scroller.current?.contains(selection.anchorNode))
+      selection.removeAllRanges()
+    return () => {
+      if (CSS.highlights.get("ws-note-draft") === highlight)
+        CSS.highlights.delete("ws-note-draft")
+    }
+  }, [note])
   const selectionRequest = useRef<AbortController | null>(null)
   const clearNoteDraft = useCallback(() => {
     selectionRequest.current?.abort()
@@ -173,6 +189,7 @@ export function DocumentViewer({
                   return
                 clearNoteDraft()
                 setLocation(undefined)
+                if (!isPdf && !isWord) setSource(true)
                 setFocusedNote(note.id)
                 setNotesOpen(true)
               },
@@ -186,19 +203,11 @@ export function DocumentViewer({
     revision,
     error,
     clearNoteDraft,
+    isPdf,
+    isWord,
     notesOpen,
     focusedNote,
   ])
-  const marksBySegment = useMemo(() => {
-    const bySegment = new Map<string, NoteMark[]>()
-    for (const mark of noteMarks) {
-      const segment = mark.anchor.segment_id
-      const group = bySegment.get(segment) || []
-      group.push(mark)
-      bySegment.set(segment, group)
-    }
-    return bySegment
-  }, [noteMarks])
   const segments = useMemo(() => {
     const loaded = data?.pages.flatMap((batch) => batch.segments || []) || []
     const target = anchor && location?.segment
@@ -206,6 +215,30 @@ export function DocumentViewer({
       return loaded
     return [...loaded, target].sort((left, right) => left.start - right.start)
   }, [anchor, data, location?.segment])
+  const marksBySegment = useMemo(() => {
+    const bySegment = new Map<string, NoteMark[]>()
+    const indexes = new Map(segments.map((block, i) => [block.id, i]))
+    for (const mark of noteMarks) {
+      const { segment_id, start, end } = mark.anchor
+      const index = indexes.get(segment_id)
+      const group = bySegment.get(segment_id) || []
+      group.push(mark)
+      bySegment.set(segment_id, group)
+      if (isPdf || index == null || start == null || end == null) continue
+      const limit = segments[index].start + end
+      for (let i = index + 1; i < segments.length; i++) {
+        const block = segments[i]
+        if (block.start >= limit) break
+        const marks = bySegment.get(block.id) || []
+        marks.push({
+          ...mark,
+          anchor: { ...mark.anchor, segment_id: block.id, start: 0, end: limit - block.start },
+        })
+        bySegment.set(block.id, marks)
+      }
+    }
+    return bySegment
+  }, [noteMarks, segments, isPdf])
   const needle = search.trim().toLocaleLowerCase()
   const hits = segments.filter(
     (segment) => needle && segment.text.toLocaleLowerCase().includes(needle),
@@ -286,7 +319,7 @@ export function DocumentViewer({
     const target = Math.min(pages, Math.max(1, next))
     setPage(target)
     setPdfJump({ page: target })
-    setNote(undefined)
+    clearNoteDraft()
     setLocation(undefined)
   }
 
@@ -405,7 +438,7 @@ export function DocumentViewer({
       create.isPending
     )
       return
-    const range = selected.getRangeAt(0)
+    const range = selected.getRangeAt(0).cloneRange()
     if (!scroller.current?.contains(range.commonAncestorContainer)) return
     selectionRequest.current?.abort()
     if (codePoints(quote).length > 2000) {
@@ -416,6 +449,7 @@ export function DocumentViewer({
       const element = node instanceof Element ? node : node.parentElement
       return element?.closest<HTMLElement>(selector)
     }
+    if (!isPdf && !trimReadingRange(range, scroller.current)) return
     const rect = range.getBoundingClientRect()
     const position = {
       left: Math.max(8, Math.min(rect.left - bounds.left, bounds.width - 318)),
@@ -427,12 +461,13 @@ export function DocumentViewer({
     if (!isPdf) {
       const first = selectedBlock(range.startContainer, "[data-segment]")
       const last = selectedBlock(range.endContainer, "[data-segment]")
-      if (!first || first !== last) {
-        toast.info("请在同一个原文块内选择文字。")
+      const segment = segments.find((entry) => entry.id === first?.id)
+      const tail = segments.find((entry) => entry.id === last?.id)
+      const offsets = segment && tail && selectedOffsets(range, segments, segment, tail)
+      if (offsets && offsets.end - offsets.start > 2000) {
+        toast.info("请选择不超过 2000 字的原文。")
         return
       }
-      const segment = segments.find((entry) => entry.id === first.id)
-      const offsets = segment && selectedOffsets(range, segment)
       if (!segment || !offsets?.quote.trim()) {
         toast.info(
           isWord || source
@@ -441,13 +476,10 @@ export function DocumentViewer({
         )
         return
       }
-      if (offsets.end - offsets.start > 2000) {
-        toast.info("请选择不超过 2000 字的原文。")
-        return
-      }
       create.reset()
       setNote({
         ...position,
+        range,
         draft: { text_revision: revision, segment_id: segment.id, ...offsets },
       })
       return
@@ -481,6 +513,7 @@ export function DocumentViewer({
       create.reset()
       setNote({
         ...position,
+        range,
         draft: pageOnly ? { ...draft, page_only: true } : anchorDraft(resolved),
         pageOnly,
       })
@@ -496,7 +529,8 @@ export function DocumentViewer({
   }
 
   function toggleNoteSelection() {
-    if (noteSelecting) clearNoteDraft()
+    clearNoteDraft()
+    if (!noteSelecting && !isPdf && !isWord) setSource(true)
     setNoteSelecting(!noteSelecting)
   }
 
@@ -590,7 +624,7 @@ export function DocumentViewer({
               aria-pressed={source}
               onClick={() => {
                 setSource(!source)
-                setNote(undefined)
+                clearNoteDraft()
               }}
             >
               {source ? "Markdown 预览" : "Markdown 源文"}
@@ -604,8 +638,19 @@ export function DocumentViewer({
         aria-label="原文"
         ref={scroller}
         data-note-selecting={noteSelecting}
+        data-note-focused={notesOpen && !!focusedNote}
         tabIndex={isPdf ? 0 : undefined}
-        onMouseUp={() => void selection()}
+        onMouseDown={(event) => {
+          if (event.button === 0 && noteSelecting && !create.isPending) {
+            selectionRequest.current?.abort()
+            setNote(undefined)
+            setFocusedNote(undefined)
+            setLocation((current) => (current?.noteId ? undefined : current))
+          }
+        }}
+        onMouseUp={(event) => {
+          if (event.button === 0) void selection()
+        }}
         onKeyUp={(event) => {
           if (event.shiftKey) void selection()
         }}
