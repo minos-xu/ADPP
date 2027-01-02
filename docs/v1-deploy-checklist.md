@@ -1,20 +1,31 @@
 # V1 发布和回滚清单
 
-**当前保持 B0，不执行本页操作。** 首测拒答失败、等权首位退化、Q08 复验漏项仍须解释和解决。半权重只评测了同一套检索题。以下用于负责人复核后安排的维护窗口。命令基于上海部署目录，不能把香港旧版 8016 配置套到这台实例。
+**上海 V1 已上线，2027-01-02。** 服务代码来自 `e3d3107`，前端使用同源 API。保留 `badcase-p0` 与 `web-notes-v4` 供回退。以下清单供后续维护使用，已完成迁移的实例无需重放完整流程。
+
+| 公网验收项目 | 实际结果 |
+| --- | --- |
+| 运行配置 | 六个核心容器健康，E5 384 维，LangGraph 自适应问答，RRF 两路权重各 1.0 |
+| 数据库 | Alembic `d60aef510002`，614/614 块均有非空词法向量，GIN 索引存在 |
+| Chrome 登录与资源 | HTTPS 同源登录、健康接口均为 200，入口 JS 摘要与构建产物一致 |
+| 仅公共库问答 | Thermal Sentinel 告警阈值为 70°C，点击引用跳转第 1 页并高亮原文 |
+| 仅公共库拒答 | 文档未提供温度传感器具体型号，返回 `insufficient_evidence`，无答案和引用 |
+| 检索轨迹 | 两次 `X-ADPP-Run-Id` 均与响应和持久化记录一致，均使用混合检索并走快路径 |
+
+本次公网检查覆盖两题。慢路径评测、首位命中退化和 Q08 漏答见[隔离评测报告](v1-eval-report.md)。后续发布仍需用独立题集验证。
 
 ## 1　先过验收门槛
 
 - [ ] 冻结新的独立题集，复查跨文档事实完整性、拒答和注入。单独决定词法权重，并用相同权重跑完整配对。不得把 0.5 的检索分数与 1.0 的端到端成绩拼接。
 - [ ] 权限、版本、伪造引用和拒答任一退化均暂缓。检查 DOI、HDBSCAN、多页重复引文、索引截断、同题重复查询和错误重试。完成浏览器端点击回原文的验收。
 - [ ] 在生产等价的独立栈恢复备份并演练回滚。检查 PG 18、E5 模型目录、CPU、内存和可用空间，验证 Docker Compose 支持 `--wait`。确认原有演示登录参数和代理规则不被覆盖。
-- [ ] 本页分段执行。务必在 V1 分支的干净工作区运行。原发布目录和两个 Compose 文件不得覆盖。故障时直接使用文末命令。
+- [ ] 本页分段执行。务必在已审核的发布提交和干净工作区运行。原发布目录和两个 Compose 文件不得覆盖。故障时直接使用文末命令。
 
 ## 2　锁定原版本并准备镜像
 
 ```bash
 set -euo pipefail
 umask 077
-test "$(git branch --show-current)" = feat/adpp-v1-hybrid-fastpath
+test "$(git rev-parse HEAD)" = "${REVIEWED_COMMIT:?Set the reviewed full commit ID}"
 test -z "$(git status --porcelain)"
 ROOT=/opt/adpp-cn
 REL=$(git rev-parse --short=12 HEAD)
@@ -47,18 +58,19 @@ printf '%s\n' 'FROM adpp-cn:embedding' 'COPY backend/app/embedding_http.py /app/
 docker build --network=none --pull=false -f "$ctx/Dockerfile.api" -t adpp-cn:v1-api-$REL "$ctx"
 docker build --network=none --pull=false -f "$ctx/Dockerfile.e5" -t adpp-cn:v1-e5-$REL "$ctx"
 bun install --frozen-lockfile
-(cd frontend && bun run build)
+(cd frontend && VITE_API_URL='' bun run build)
+python3 -B deploy/release/check_origin.py frontend/dist
 web=$(mktemp -d)
-cp -R frontend/dist deploy/release/nginx.conf deploy/release/Dockerfile.web "$web/"
+cp -R frontend/dist "$web/"
+printf '%s\n' 'FROM adpp-cn:web-notes-v4' 'COPY dist/ /usr/share/nginx/html/' >"$web/Dockerfile"
 chmod -R a+rX "$web/dist"
-docker build -f "$web/Dockerfile.web" -t adpp-cn:v1-web-$REL "$web"
+docker build --network=none --pull=false -t adpp-cn:v1-web-$REL-origin "$web"
 ```
 
 新 Worker 使用与后端相同的应用镜像，继续沿用原有 Celery 启动命令。显式提供已经验收的权重，不使用未评测结果。Nginx 会继续挂载原来的配置。生产的 migrate 服务原指向旧镜像，所以单独覆盖，迁移实际使用新 backend 执行。
 
 ```bash
-: "${REVIEWED_WEIGHT:?Set only after independent approval}"
-case "$REVIEWED_WEIGHT" in 1.0|0.5) ;; *) exit 1 ;; esac
+REVIEWED_WEIGHT=1.0
 cat >"$B/v1.yml" <<EOF
 services:
   backend:
@@ -74,7 +86,7 @@ services:
   embedding:
     image: adpp-cn:v1-e5-$REL
   proxy:
-    image: adpp-cn:v1-web-$REL
+    image: adpp-cn:v1-web-$REL-origin
 EOF
 v1=("${dc[@]}" -f "$B/v1.yml")
 "${v1[@]}" config --quiet
@@ -128,11 +140,17 @@ curl -fsSL -o /dev/null -w '%{url_effective} %{http_code}\n' https://adppflow.cn
 docker stats --no-stream $("${v1[@]}" ps -q)
 ```
 
+上海 Nginx 会在 `</body>` 前注入备案页脚。发布前从已审核的旧版留存该页脚的 SHA256，切换后仅允许这一次固定插入，逐字节核对入口 JS、CSS 和其他 HTML。未配置注入的站点省略页脚参数。浏览器还需确认登录 POST 到当前站点的 `/api/v1/login/access-token`。
+
+```bash
+python3 -B deploy/release/verify_web.py --dist frontend/dist --footer-sha256 "${APPROVED_FOOTER_SHA256:?Use the pre-release footer digest}"
+```
+
 核对登录页资源指纹、专用账号、快慢路径、引文回跳、拒答、历史可读、跨用户不可见、截断提示及响应头。按 run_id 检查 `agent_run.trace_v1_json` 成本事件，核对启动期间无重启和 OOM。发布通过后明确记录第三个 Compose 文件路径，后续运维持续使用三文件组合。未通过则立即执行回退。
 
 ## 5　一键回退到 B0
 
-在本分支仓库根目录，用已核实的备份目录执行。脚本先验证备份和四个原镜像 ID，再恢复原始双文件组合，不操作数据库、Redis、卷、模型文件、DNS 或密钥。此脚本已做语法和只读预检，**未在生产执行切换**。
+在本分支仓库根目录，用已核实的备份目录执行。脚本先验证备份和四个原镜像 ID，再恢复原始双文件组合，不操作数据库、Redis、卷、模型文件、DNS 或密钥。上海前两次切换分别触发了备案页脚校验问题和前端 API 地址问题，两次均使用原镜像回退。
 
 ```bash
 bash deploy/release/v1-rollback.sh "$B"

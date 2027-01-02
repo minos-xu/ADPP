@@ -1,6 +1,8 @@
 # ADPP V1 评测报告
 
-**评审结论　保持 B0 在线。** 试验验证了原问直查能减少模型往返。等权混合检索提升了前三证据覆盖，但首位命中下降。首轮 V1 还出现两次拒答状态退化，按约定判为不通过。修正后重新跑过全部 25 题，拒答恢复，Q08 又漏掉一个必答点。建议保留开关关闭，等独立集复测后再发布。
+> **后续发布**　上海演示站已启用等权 V1，见[公网验收记录](v1-deploy-checklist.md)。下文保留发布前的隔离实验、当时的建议和已知问题。
+
+**当时的评审结论　保持 B0 在线。** 试验验证了原问直查能减少模型往返。等权混合检索提升了前三证据覆盖，但首位命中下降。首轮 V1 还出现两次拒答状态退化，按约定判为不通过。修正后重新跑过全部 25 题，拒答恢复，Q08 又漏掉一个必答点。建议保留开关关闭，等独立集复测后再发布。
 
 | 面试可以引用的观测 | 适用范围 |
 | --- | --- |
@@ -13,7 +15,7 @@
 
 ## 1　实验基线与隔离
 
-基线来自 `ADPP-review.md` 记录的上海运行版本。公网演示由 Caddy 经回环 8018 转给 Nginx，旧域名跳转到 adpplab.cn。基线后端为 `adpp-cn:badcase-p0`（镜像 ID 前缀 4fd3a0ad0fc5），前端为 `adpp-cn:web-notes-v4`。本轮只改独立分支 `feat/adpp-v1-hybrid-fastpath`。远端开发工作树、主分支及生产服务未改。
+基线来自 `ADPP-review.md` 记录的上海运行版本。公网演示由 Caddy 经回环 8018 转给 Nginx，旧域名跳转到 adpplab.cn。基线后端为 `adpp-cn:badcase-p0`（镜像 ID 前缀 4fd3a0ad0fc5），前端为 `adpp-cn:web-notes-v4`。隔离评测期间只改独立分支 `feat/adpp-v1-hybrid-fastpath`。远端开发工作树、主分支及生产服务未改。
 
 - GitHub main 为 `0b77622`，对齐运行源码后的本地提交为 `8a41662`。私有基线源码 ZIP 的 SHA256 为 `eb56cdbdaa1630bd3f4d02273b031faa4712aca7a94ec7d200d651872027575a`。保留首轮规划兜底、引文归一化与修复、登录页和 PDF 连续阅读。Embedding 使用单独运行镜像里的 E5 实现作为预热基线。
 - 与上海开发目录 `/home/ubuntu/project/agentOps/adpp/platform` 的 `feat/adpp-v2-workspace`（65d14b3，有未提交修改）相比，后端差异集中在 `core/config.py`、`services/agent/{graph,planner,quote_match,synthesis}.py`、`services/{rag/embedding,reading_text,release_policy}.py`。前端差异为 `workspace/{AssistantPanel.tsx,readers/PdfPage.tsx,readers/pdfSelection.ts,workspace.css}`。未经验证的开发改动未整体并入。
@@ -106,7 +108,7 @@
 
 - 上海私有实验根目录为 `/home/ubuntu/adpp-v1-20270101`。`logs/` 中的 `layer1.json[l]`、`paired.jsonl`、`answers.jsonl`、`trace.jsonl`、`requests.jsonl` 分别记录排名、判定、受限回答、阶段与请求。`confirm/` 和 `remaining/` 为两批复验。`raw/` 和 `half/` 存纯块复测。`pytest.log`、`pytest-v1.log`、`probe.csv` 存测试与预热记录。运行答案、原文、私有配置与凭据均不入 Git。
 - [主集与历史配对](v1-logs/paired.csv) · [9 题](v1-logs/confirm.csv) · [16 题](v1-logs/remaining.csv) · [首测和复验摘要](v1-logs/remote.sha256) · [纯排名摘要](v1-logs/raw.sha256) · [半权重摘要](v1-logs/half.sha256)。匿名导出在服务器上按 run_id 连接，CSV 仅含题号、分数与统计值。13 个主批文件及 2 个纯排名日志均通过校验。
-- 最终隔离回归 `194 passed in 53.79s` 和 `18 passed in 3.07s`。原有一项测试期待无效初始计划使用 0 个工具，与 badcase-p0 的两工具兜底冲突，已校正为无效 JSON 走 2 个工具且记录原因，超时仍为 0。前端 `tsc --noEmit -p tsconfig.build.json` 通过。未做生产切流、浏览器真机回归或新镜像发布。付费实验之后追加了对旧版历史兼容、重复文本锚点的处理和纯排名修正，这些由离线测试覆盖，没有为其再发付费请求。
+- 最终隔离回归 `194 passed in 53.79s` 和 `18 passed in 3.07s`。原有一项测试期待无效初始计划使用 0 个工具，与 badcase-p0 的两工具兜底冲突，已校正为无效 JSON 走 2 个工具且记录原因，超时仍为 0。前端 `tsc --noEmit -p tsconfig.build.json` 通过。该批隔离评测未包含生产切流、浏览器真机回归或新镜像发布。付费实验之后追加了对旧版历史兼容、重复文本锚点的处理和纯排名修正，这些由离线测试覆盖，没有为其再发付费请求。
 
 ### 复核命令
 

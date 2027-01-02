@@ -1,27 +1,26 @@
 # ADPP · 多文档阅读与 Agent 搜索
 
-**V1 混合检索候选分支**，基于已运行的 V2 工作台。当前公网演示仍为上海 badcase-p0。域名 adppflow.cn 跳转至 adpplab.cn，Caddy 转发至本机 8018 的 Nginx。仓库中的独立部署示例使用 8016。此次改动仅在隔离环境评测。
+[打开在线演示](https://adpplab.cn/) · [试读示例文档](docs/adpp_v2/phase6/demo_corpus/)
+
+在同一个工作台里阅读 PDF、DOCX 和 Markdown，给原文做笔记，再让 Agent 跨文档查找证据。点击回答中的引用可以回到原文，核对页码或段落。
+
+**上海线上版 V1** 使用 `intfloat/multilingual-e5-small`、PostgreSQL 18 混合检索和 LangGraph 自适应快慢路径。向量与词法检索按等权 RRF 融合（1.0 ∶ 1.0，k=60）。工作台由 React、FastAPI、Celery 和 Redis 支撑，使用 Docker Compose 部署。
 
 [实测报告](docs/v1-eval-report.md) · [面试与架构速查](docs/v1-interview-cheatsheet.md) · [上线与回滚](docs/v1-deploy-checklist.md)
 
-新检索候选仍在验证中。[复现实验](docs/v1-lab.md)或在仓库根目录运行 `python -B scripts/render_v1_report.py`，即可从本批次的匿名指标重建评测报告和面试速查。
+[复现实验](docs/v1-lab.md)或在仓库根目录运行 `python -B scripts/render_v1_report.py`，即可从本批次的匿名指标重建评测报告和面试速查。
 
 ## 查询如何工作
 
 - 用户在 React 工作台选择搜索或定位。FastAPI 认证后限定文档范围，PostgreSQL 18 先按 ACL、索引状态、正文版本和模型过滤。Worker 在写入时同步生成 384 维向量和词法列。向量服务使用本机 CPU 和只读挂载的 multilingual-e5-small。
 - 问答首轮用原问直查。PG 归一化点积和 simple 全文检索按 RRF（k=60）融合，选中块在原 Segment 内扩展相邻内容。精确定位保留连续字符串匹配。
 - LangGraph 让模型先评估证据。可以直接作答、拒答，或在有明确缺口时再查一轮。答案仍经过原文归属、数字校验、受限修复、语义复核与输出前重验。每次最多 20 条摘录、8,000 字符。FastAPI 通过 X-ADPP-Run-Id 返回标识，agent_run.trace_v1_json 保存阶段、用量、脱敏参数与证据位置。
-- 发布模板默认保留 Plan-First。隔离验证时使用 `ADPP_ADAPTIVE=true`，等权 RRF 使用 `ADPP_LEXICAL_WEIGHT=1.0`。等权有首位命中退化，0.5 仅完成检索复测。请在独立集复验后再考虑切换。旧 BGE 索引不能直接用于 E5，需从原文重建。纯词法列升级只需迁移和回填。
-
-
-在同一个工作台里阅读 PDF、DOCX 和 Markdown，给原文做笔记，再让 Agent 跨文档查找证据。点击回答中的引用可以回到原文，核对页码或段落。
-
-[在线演示](https://adpplab.cn/) · [合成示例文档](docs/adpp_v2/phase6/demo_corpus/) · [发布配置](compose.release.yml)
+- 上海线上已启用 `ADPP_ADAPTIVE=true`、`ADPP_LEXICAL_WEIGHT=1.0`、`AGENT_MAX_MODEL_REQUESTS=5`。仓库的通用模板默认保留 Plan-First，复现线上行为时须在私有运行配置中开启自适应路径。等权有首位命中退化，0.5 仅完成检索复测。请在独立集复验后再考虑切换。旧 BGE 索引不能直接用于 E5，需从原文重建。纯词法列升级只需迁移和回填。
 
 ## 用三份文档体验工作台
 
-1. 使用管理员分配的账号登录。公开注册默认关闭。管理员维护公共库，普通用户可读取公共文档并管理自己的私人文档。
-2. 在示例集中打开 **Thermal Sentinel.pdf**，连续滚动阅读，选中文字创建笔记。点击页内标记，核对笔记与原文高亮。
+1. 在线演示页已预填演示账号，点击登录即可。共享演示账号仅供体验，请勿上传私人资料。独立部署使用管理员分配的账号。公开注册默认关闭。管理员维护公共库，普通用户可读取公共文档并管理自己的私人文档。
+2. 在示例集中打开 **Thermal Sentinel.pdf**，连续滚动阅读，选中文字创建笔记。点击页内标记，核对笔记与原文高亮。也可选择「仅公共库」，提问「Thermal Sentinel 在超过多少摄氏度时告警？」，点击引用核对第 1 页的 70°C 阈值。
 3. 结合 **Evidence Protocol.docx** 和 **Evaluation Notes.md** 提问，要求 Agent 分别列出各文档的依据。逐条打开引用，检查答案是否有原文支持。个人笔记独立保存，检索使用有权访问的文档原文。
 
 ## 系统架构
@@ -36,7 +35,7 @@
 
 ![工作台按职责划分的项目结构示意](img/adpp-project-structure.png)
 
-图中展示历史模块职责。当前发布候选使用独立 E5 服务，以本页文字及分支代码为准。
+图中展示历史模块职责。线上版本使用独立的 E5 向量服务，见 [混合检索](backend/app/services/agent/hybrid.py)和[自适应路由](backend/app/services/agent/adaptive.py)。
 
 | 要看什么 | 从这里开始 |
 | --- | --- |
@@ -48,13 +47,14 @@
 
 ## 从源码构建
 
-以下命令在仓库根目录执行，需要 Docker BuildKit、Docker Compose、Bun 和 Node.js。前端构建脚本会复制 PDF.js 所需的字体和字符映射。
+以下命令在仓库根目录执行，需要 Docker BuildKit、Docker Compose、Bun、Node.js 和 Python 3。前端构建脚本会复制 PDF.js 所需的字体和字符映射。生产构建采用同源 `/api/v1/`，避免浏览器访问访客机器的 localhost。上海由 Caddy 终止 HTTPS 并转发至回环端口 8018 的 Nginx。下方[独立部署示例](compose.release.yml)使用 8016。
 
 ```bash
 docker build -f backend/Dockerfile -t adpp-backend:release .
 docker build -f backend/Dockerfile --build-arg ADPP_INSTALL_RAG_LOCAL=1 -t adpp-embedding:release .
 bun install --frozen-lockfile
-(cd frontend && bun run build)
+(cd frontend && VITE_API_URL='' bun run build)
+python3 -B deploy/release/check_origin.py frontend/dist
 chmod -R a+rX frontend/dist
 web_context=$(mktemp -d)
 cp -R frontend/dist deploy/release/nginx.conf deploy/release/Dockerfile.web "$web_context/"
