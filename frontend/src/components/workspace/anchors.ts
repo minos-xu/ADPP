@@ -32,8 +32,13 @@ export type NoteMark = {
 
 export const codePoints = (text: string) => Array.from(text)
 
-export function selectedOffsets(range: Range, segment: ReadingSegment) {
-  function offset(node: Node, end: number) {
+export function selectedOffsets(
+  range: Range,
+  segments: ReadingSegment[],
+  first: ReadingSegment,
+  last: ReadingSegment,
+) {
+  function offset(node: Node, end: number, segment: ReadingSegment) {
     const parent = node instanceof Element ? node : node.parentElement
     const part = parent?.closest<HTMLElement>("[data-canonical]")
     if (!part || part.closest("[data-segment]")?.id !== segment.id) return null
@@ -53,14 +58,23 @@ export function selectedOffsets(range: Range, segment: ReadingSegment) {
     return base + codePoints(prefix.toString()).length
   }
 
-  const start = offset(range.startContainer, range.startOffset)
-  const end = offset(range.endContainer, range.endOffset)
-  if (start == null || end == null || start >= end) return null
-  return {
-    start,
-    end,
-    quote: codePoints(segment.text).slice(start, end).join(""),
+  const start = offset(range.startContainer, range.startOffset, first)
+  const tail = offset(range.endContainer, range.endOffset, last)
+  if (start == null || tail == null) return null
+  const end = last.start - first.start + tail
+  if (start >= end) return null
+  if (end - start > 2000) return { start, end, quote: "" }
+  const blocks = segments.slice(segments.indexOf(first), segments.indexOf(last) + 1)
+  let text = ""
+  let cursor = first.start
+  for (const block of blocks) {
+    const gap = block.start - cursor
+    const separator = block === first || block.kind === "markdown" ? 0 : 2
+    if (gap !== separator) return null
+    text += "\n".repeat(gap) + block.text
+    cursor = block.end
   }
+  return { start, end, quote: codePoints(text).slice(start, end).join("") }
 }
 
 export function anchorLabel(anchor: Anchor) {
@@ -81,4 +95,29 @@ export function anchorLabel(anchor: Anchor) {
       ? `源文第 ${position.source_line} 行`
       : `源文第 ${position.source_line}–${position.source_end_line} 行`
   return "原文位置待核对"
+}
+
+// A drag can end at offset zero in the following paragraph or on its wrapper.
+// Restrict both ends to selected text, skipping controls and layout whitespace.
+export function trimReadingRange(range: Range, root: HTMLElement) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!range.intersectsNode(node)) return NodeFilter.FILTER_SKIP
+      if (!node.parentElement?.closest("[data-canonical]"))
+        return NodeFilter.FILTER_SKIP
+      const start = node === range.startContainer ? range.startOffset : 0
+      const end = node === range.endContainer ? range.endOffset : undefined
+      return node.textContent?.slice(start, end).trim()
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP
+    },
+  })
+  const first = walker.nextNode()
+  if (!first) return false
+  walker.currentNode = root
+  const last = walker.lastChild()
+  if (!last) return false
+  if (first !== range.startContainer) range.setStart(first, 0)
+  if (last !== range.endContainer) range.setEnd(last, last.textContent!.length)
+  return true
 }

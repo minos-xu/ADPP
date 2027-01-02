@@ -116,8 +116,8 @@ export function PdfPage({
     const paper = layer?.parentElement
     if (!ready || !layer || !paper) return
     const bounds = paper.getBoundingClientRect()
-    const locate = (quote: string) =>
-      Array.from(uniquePdfRange(layer, quote)?.getClientRects() || [])
+    const locate = (quote: string, savedNote = false) =>
+      Array.from(uniquePdfRange(layer, quote, savedNote)?.getClientRects() || [])
         .filter((rect) => rect.width > 0 && rect.height > 0)
         .map((rect) => ({
           left: rect.left - bounds.left,
@@ -127,8 +127,8 @@ export function PdfPage({
         }))
     const focused = anchor ? locate(anchor.quote) : []
     const saved = (notes || []).flatMap((note) =>
-      note.anchor.resolution === "exact"
-        ? locate(note.anchor.quote).map((rect, index) => ({
+      (note.anchor.resolution === "exact" || note.anchor.resolution === "segment_only")
+        ? locate(note.anchor.quote, true).map((rect, index) => ({
             ...rect,
             note,
             first: index === 0,

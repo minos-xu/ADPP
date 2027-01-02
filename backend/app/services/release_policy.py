@@ -45,7 +45,7 @@ end
 # The limit and lease are committed by one Redis script.
 AGENT_ACQUIRE += """
 for n=3,4 do
-  if tonumber(redis.call('GET', KEYS[n]) or '0') >= tonumber(ARGV[n*2-3]) then
+  if tonumber(ARGV[n*2-3]) > 0 and tonumber(redis.call('GET', KEYS[n]) or '0') >= tonumber(ARGV[n*2-3]) then
     return math.max(1, redis.call('TTL', KEYS[n]))
   end
 end
@@ -68,7 +68,7 @@ if redis.call('EXISTS', KEYS[5]) == 1 then return 1 end
 local held = tonumber(ARGV[1])
 for n=1,4 do
   local increment = (n % 2 == 1) and 1 or held
-  if tonumber(redis.call('GET', KEYS[n]) or '0') + increment > tonumber(ARGV[n+1]) then
+  if tonumber(ARGV[n+1]) > 0 and tonumber(redis.call('GET', KEYS[n]) or '0') + increment > tonumber(ARGV[n+1]) then
     return 0
   end
 end
@@ -156,6 +156,12 @@ class AgentLease:
     token: str
 
 
+def _quota(limit: int) -> int:
+    """Zero skips cumulative caps while keeping Redis usage accounting."""
+    import os
+    return 0 if os.getenv("ADPP_UNLIMITED_MODEL_QUOTA") == "1" else limit
+
+
 def acquire_agent(actor: UUID) -> AgentLease:
     namespace = settings.GUARD_NAMESPACE
     keys = [namespace + ":agent:active", f"{namespace}:agent:owner:{actor}"]
@@ -171,7 +177,7 @@ def acquire_agent(actor: UUID) -> AgentLease:
         lease.token,
         settings.AGENT_PER_MINUTE,
         60,
-        settings.AGENT_PER_DAY,
+        _quota(settings.AGENT_PER_DAY),
         86400,
     )
     if delay:
@@ -273,10 +279,10 @@ def reserve_model(
         MODEL_RESERVE,
         [global_requests, global_tokens, owner_requests, owner_tokens, pending, stream],
         held,
-        settings.MODEL_GLOBAL_REQUESTS,
-        settings.MODEL_GLOBAL_TOKENS,
-        settings.MODEL_ACCOUNT_REQUESTS,
-        settings.MODEL_ACCOUNT_TOKENS,
+        _quota(settings.MODEL_GLOBAL_REQUESTS),
+        _quota(settings.MODEL_GLOBAL_TOKENS),
+        _quota(settings.MODEL_ACCOUNT_REQUESTS),
+        _quota(settings.MODEL_ACCOUNT_TOKENS),
         172800 if day != "run" else 0,
         token,
         kind,

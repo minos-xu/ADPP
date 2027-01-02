@@ -1,4 +1,4 @@
-export function uniquePdfRange(layer: HTMLElement, quote: string) {
+export function uniquePdfRange(layer: HTMLElement, quote: string, allowPdfSpacing = false) {
   const tokens = quote.trim().split(/\s+/u)
   const pattern = tokens
     .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
@@ -24,9 +24,29 @@ export function uniquePdfRange(layer: HTMLElement, quote: string) {
   }
   const hits = content.join("").matchAll(new RegExp(`(?=(${pattern}))`, "gu"))
   const match = hits.next().value
-  if (!match || !hits.next().done) return null
-  const start = match.index
-  const end = start + match[1].length
+  let start: number
+  let end: number
+  if (match) {
+    if (!hits.next().done) return null
+    start = match.index
+    end = start + match[1].length
+  } else {
+    // PDF.js can split words across spans and insert layout-only line breaks.
+    // Only recover long, unique selections on this same rendered page.
+    if (!allowPdfSpacing) return null
+    const target = quote.replace(/\s/gu, "")
+    if (target.length < 12) return null
+    const raw = content.join("")
+    const indices: number[] = []
+    for (let i = 0; i < raw.length; i++) {
+      if (!/\s/u.test(raw.charAt(i))) indices.push(i)
+    }
+    const compact = raw.replace(/\s/gu, "")
+    const offset = compact.indexOf(target)
+    if (offset < 0 || compact.lastIndexOf(target) !== offset) return null
+    start = indices[offset]
+    end = indices[offset + target.length - 1] + 1
+  }
   const first = pieces.find((part) => part.start <= start && start < part.end)
   const last = pieces.find((part) => part.start < end && end <= part.end)
   if (!first || !last) return null

@@ -1,6 +1,9 @@
 """Ground synthesis in exact source quotes, then review claim support."""
 
 import re
+import logging
+from app.services.agent.quote_match import original_span
+log = logging.getLogger(__name__)
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -25,26 +28,35 @@ class SupportedDraft:
     sources: list[Citation]
 
 
-def prepare_claims(raw: str, catalog: list[Evidence]) -> list[SupportedDraft]:
+def prepare_claims(raw: str, catalog: list[Evidence], reasons: list[str] | None = None) -> list[SupportedDraft]:
+    reasons = [] if reasons is None else reasons
     draft = SynthesisDraft.model_validate_json(raw)
     sources = {item["citation"].evidence_id: item["citation"] for item in catalog}
     prepared = []
+    if not draft.claims:
+        reasons.append("empty_claims")
     for candidate in draft.claims:
         references = []
         for ref in candidate.references:
             citation = sources.get(ref.evidence_id)
-            if (
-                citation is None
-                or ref.quote not in citation.excerpt
-                or not any(c.isalnum() for c in ref.quote)
-            ):
+            if citation is None:
+                reasons.append("unknown_evidence")
                 break
-            references.append(citation.model_copy(update={"excerpt": ref.quote}))
+            exact = original_span(citation.excerpt, ref.quote,
+                                  citation.location.filename.lower().endswith(".pdf"))
+            if exact is None:
+                reasons.append("quote_mismatch")
+                break
+            if exact != ref.quote:
+                log.info("citation_normalized")
+            references.append(citation.model_copy(update={"excerpt": exact}))
         if len(references) != len(candidate.references):
             continue
         numbers = set(NUMBER.findall(" ".join(ref.excerpt for ref in references)))
         if set(NUMBER.findall(candidate.text)) <= numbers:
             prepared.append(SupportedDraft(candidate, references))
+        else:
+            reasons.append("number_mismatch")
     return prepared
 
 

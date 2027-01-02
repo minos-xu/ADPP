@@ -17,8 +17,8 @@ x-app: &app
     TRUSTED_PROXY_IP: ${RELEASE_PROXY_IP:-10.223.76.29}
     RAG_EMBEDDING_BACKEND: api
     RAG_EMBEDDING_BASE_URL: http://embedding:8080/v1
-    RAG_EMBEDDING_MODEL: BAAI/bge-small-zh-v1.5
-    RAG_EMBEDDING_DIMENSION: "512"
+    RAG_EMBEDDING_MODEL: intfloat/multilingual-e5-small
+    RAG_EMBEDDING_DIMENSION: "384"
   restart: unless-stopped
   logging: *logging
   networks: [private, egress]
@@ -83,7 +83,7 @@ services:
 
   migrate:
     <<: *app
-    command: ["sh", "-ec", "alembic upgrade head && python -m app.initial_data"]
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.services.rag.lexical && python -m app.initial_data"]
     restart: "no"
     networks: [private]
     depends_on:

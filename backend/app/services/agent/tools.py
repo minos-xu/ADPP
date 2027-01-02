@@ -18,7 +18,9 @@ from app.services.agent.schemas import (
     AgentRequest,
     Citation,
     DocumentLocation,
+    ExactText,
     GetLocation,
+    HybridSearch,
     KeywordSearch,
     ListDocuments,
     ReadSection,
@@ -114,6 +116,38 @@ class DocumentTools:
                 session.exec(statement.order_by(col(Document.id)).limit(maximum)).all()
             )
         return AuthorizedScope(actor_id, mode, ids, count)
+
+    def index_incomplete(self, scope):
+        with self.read_session() as session:
+            return (
+                session.execute(
+                    sql_select(Document.id)
+                    .where(
+                        col(Document.id).in_(scope.ids),
+                        document_read_filter(scope.actor_id, scope.mode),
+                        col(Document.rag_index_truncated).is_(True),
+                    )
+                    .limit(1)
+                ).first()
+                is not None
+            )
+
+    def scope_version(self, scope):
+        import hashlib
+
+        with self.read_session() as session:
+            rows = session.execute(
+                sql_select(
+                    Document.id, Document.index_generation, DocumentText.text_revision
+                )
+                .outerjoin(DocumentText, col(Document.id) == DocumentText.document_id)
+                .where(
+                    col(Document.id).in_(scope.ids),
+                    document_read_filter(scope.actor_id, scope.mode),
+                )
+                .order_by(col(Document.id))
+            ).all()
+            return hashlib.sha256(str(rows).encode()).hexdigest()
 
     def _subset(
         self, scope: AuthorizedScope, ids: list[UUID] | None
@@ -212,6 +246,14 @@ class DocumentTools:
     ) -> ToolResult:
         if isinstance(call, ListDocuments):
             return self._list(scope, call)
+        if isinstance(call, HybridSearch):
+            from app.services.agent.hybrid import hybrid_search
+
+            return hybrid_search(
+                self, scope, call.query, call.keywords, call.document_ids, call.top_k
+            )
+        if isinstance(call, ExactText):
+            return self._keyword(scope, call)
         if isinstance(call, SemanticSearch):
             return self._semantic(scope, call)
         if isinstance(call, KeywordSearch):
@@ -403,7 +445,13 @@ class DocumentTools:
         self,
         scope: AuthorizedScope,
         citations: list[Citation],
+        catalog: list[Evidence] | None = None,
     ) -> list[Citation] | None:
+        windows = {
+            e["citation"].evidence_id: e["window"]
+            for e in catalog or []
+            if "window" in e
+        }
         ids = frozenset(citation.location.document_id for citation in citations)
         with self.read_session(repeatable=True) as session:
             current = {
@@ -424,6 +472,12 @@ class DocumentTools:
                     refined.append(citation)
                 else:
                     location = self._location(doc, snapshot, citation.excerpt, True)
+                    if citation.evidence_id in windows and snapshot:
+                        from app.services.agent.hybrid import refine_window
+
+                        location = refine_window(
+                            location, snapshot, citation, windows[citation.evidence_id]
+                        )
                     refined.append(citation.model_copy(update={"location": location}))
             return refined
 
@@ -484,6 +538,20 @@ class DocumentTools:
                 if chunk_ids
                 else {}
             )
+            window_docs = {
+                x["citation"].location.document_id for x in catalog if "window" in x
+            }
+            texts = (
+                dict(
+                    session.execute(
+                        sql_select(
+                            DocumentText.document_id, DocumentText.canonical_text
+                        ).where(col(DocumentText.document_id).in_(window_docs))
+                    ).all()
+                )
+                if window_docs
+                else {}
+            )
             for item in catalog:
                 citation = item["citation"]
                 location = citation.location
@@ -500,7 +568,14 @@ class DocumentTools:
                 if citation.chunk_id is not None and (
                     generation != item["generation"]
                     or status != "ready"
-                    or citation.excerpt not in chunks.get(citation.chunk_id, "")
+                    or citation.chunk_id not in chunks
+                    or (
+                        citation.excerpt
+                        != texts.get(location.document_id, "")[slice(*item["window"])]
+                        or chunks[citation.chunk_id] not in citation.excerpt
+                        if "window" in item
+                        else citation.excerpt not in chunks[citation.chunk_id]
+                    )
                 ):
                     return False
             return self._readable(session, scope, ids) == ids

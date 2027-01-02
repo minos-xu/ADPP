@@ -560,6 +560,7 @@
   padding: 3px 7px;
 }
 .ws-reader-scroll {
+  --ws-note-blue: rgb(116 183 255 / 0.32);
   --ws-saved-highlight: rgb(243 193 54 / 0.18);
   --ws-source-highlight: rgb(243 193 54 / 0.24);
   flex: 1;
@@ -567,15 +568,19 @@
   overflow: auto;
   padding: 16px clamp(9px, 1.7vw, 29px) 22px;
   scroll-padding-top: 12px;
+  -webkit-user-select: text;
+  user-select: text;
 }
-.ws-reader-scroll[data-note-selecting="false"],
-.ws-reader-scroll[data-note-selecting="false"] .ws-note-mark,
-.ws-reader-scroll[data-note-selecting="false"] .textLayer :is(span, br) {
-  -webkit-user-select: none;
-  user-select: none;
+section.ws-reader-scroll[data-note-selecting="true"] ::selection,
+section.ws-reader-scroll[data-note-selecting="true"] .textLayer ::selection {
+  background-color: var(--ws-note-blue);
 }
-.ws-reader-scroll[data-note-selecting="false"] .textLayer :is(span, br) {
-  cursor: inherit;
+.ws-reader-scroll ::highlight(ws-note-draft) {
+  background-color: var(--ws-note-blue);
+}
+.ws-reader-scroll[data-note-focused="true"] {
+  --ws-source-highlight: var(--ws-note-blue);
+  --ws-saved-highlight: var(--ws-note-blue);
 }
 .ws-reader-continuous {
   overflow-anchor: none;
@@ -601,7 +606,7 @@
   border-radius: 5px;
 }
 .ws-pdf-sheet .textLayer ::selection {
-  background: rgb(161 197 234 / 0.36);
+  background: rgb(0 105 255 / 0.32);
 }
 .ws-pdf-loading {
   position: absolute;
@@ -1283,3 +1288,16 @@
 .ws-history-detail .ws-evidence h3,
 .ws-history-detail .ws-answer h3 { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-weight: 650; }
 .ws-history-detail .ws-related-file { display: inline-flex; }
+
+.ws-composer button.ws-fill-example {
+  width: auto; height: auto; margin-right: auto; padding: 3px 0;
+  color: var(--ws-muted); background: transparent; border: 0;
+  display: inline-flex; gap: 5px; align-items: center; cursor: pointer;
+  font: inherit; white-space: nowrap;
+}
+.ws-fill-example kbd {
+  border: 1px solid currentColor; border-radius: 4px; padding: 0 4px;
+  font: inherit; font-weight: 600;
+}
+.ws-composer button.ws-fill-example:hover { color: var(--ws-text, #2563eb); }
+.ws-answered-query { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }

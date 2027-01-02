@@ -1,0 +1,113 @@
+# ADPP V1 架构与面试速查
+
+**30 秒介绍**　我做了一个能跨 PDF、DOCX 和 Markdown 回答问题、点击引文回原文的阅读工作台。复盘失败题时，我发现模型会生成一串关键词，旧工具却要求整串连续出现。我把问答检索改为向量和词法两路融合，先用原问题查，模型只在缺少关键事实时补查。20 道配对题里，每题模型请求从 3.75 次降到 2.05 次。首轮有两次拒答状态错误，我修复后重跑了主集和历史集，仍发现一题多文档回答不完整。改动目前在实验分支。
+
+## 先记住三件事
+
+1. **检索有两个层次。** 找到正确文档，只能说明文件对了。Q10 两种检索都能找到文件，前五块却都没有标注事实。需要看原文片段、最终引用和答案覆盖。
+2. **快路径可以有两次模型调用。** 第一次评估并生成，第二次独立检查支撑关系。明确无答案时通常只用一次。直查不调生成模型，仍需一次 E5 向量计算。
+3. **引用真实不保证回答完整。** ID 和原文由后端验证，语义由模型复核。遗漏的子问题可能压根没进入待核验的断言，Q08 就暴露了这一点。
+
+## B0 和 V1 的节点流转
+
+```text
+B0 / Plan-First
+FastAPI -> authorize -> planner [LLM] <----------------------+
+                           |                                |
+                      tool_executor -> evidence_review ----+
+                           |            (if budget remains)
+              finish / round limit / tool limit
+                           v
+                        finalize -> synthesize [LLM]
+                           -> quote checks -> optional repair x1
+                           -> verify [LLM] -> output_validation -> history
+
+V1 / Adaptive
+FastAPI -> authorize -> turn_zero (original question, no planner)
+              -> hybrid_search -> catalog -> evidence_review
+                  |                            |
+                  |                    evaluate [LLM]
+                  |                   /       |       \
+                  |             refuse      answer     gap + calls
+                  |                |          |             |
+                  |                |       draft       tool_executor
+                  |                |          |        evidence_review
+                  |                |          |        synthesize [LLM]
+                  |                |          +------------+
+                  |                |                       |
+                  |                |          quote checks / one repair
+                  |                |                  verify [LLM]
+                  |                |            absence-only check
+                  |                +-----------------------+
+                  |                                        |
+    source changed / no evidence -----------------> output_validation
+                                                           |
+                                                  history + run_id
+
+Budgets: 2 retrieval rounds | 6 tools | 5 model requests | 20 excerpts
+         8,000 source characters | 60 s overall | 15 s/model | 8 s/tool
+```
+
+两个版本共用权限、版本和引用检查。状态由 `AgentState` 传递，`RunContext` 管理请求内计数、工具、模型与截止时间。命中预算上限不会凭空生成证据。空证据、来源变化或核验不通过时拒答，超时和服务错误另报状态。文件定位仍可使用字面扫描，问答侧只在需要连续原文时调用 `locate_exact_text`。
+
+## 文件与讲解入口
+
+下表后端相对路径以 `backend/app/` 为根。
+
+| 文件 | 入口 | 面试讲什么 |
+| --- | --- | --- |
+| `api/routes/agent.py` | `execute / ModelTransport` | 登录身份、执行名额、run_id、单问模型上限 |
+| `services/agent/runtime.py`、`trace.py`、`history.py` | `DocumentAgent.run / MeasuredModel / store_run` | 每一次 run 独立统计，工具入参中的文本只记长度与摘要。详细追踪和旧版兼容历史分开保存 |
+| `embedding_http.py` | `load / encode` | E5 启动时加载本地权重并预热两种批形，掩码均值池化后归一化 |
+| `models.py`、`services/rag/lexical.py` | `_index_terms / terms / backfill` | 入库与查询统一规范化。中文相邻双字，英文保留 t-SNE、HDBSCAN、404 等，PG simple 避免英语词干化 |
+| `alembic/versions/d60aef510001_v1_search.py`、`d60aef510002_v1_trace.py` | `upgrade / downgrade` | 增加可空 tsvector、GIN 和详细追踪 JSONB。迁移兼容旧写入端 |
+| `services/agent/hybrid.py` | `allowed / ranked / fuse / hybrid_search` | 同一可重复读事务，两路共享授权条件，先按范围、ACL、状态、版本、模型及维数过滤，按排名倒数融合 |
+| `services/agent/hybrid.py`、`tools.py` | `windows / refine_window / still_valid` | 同文档、版本和 Segment 扩 ±1，按原文区间取值，反查引文位置。重复歧义时保留文档入口 |
+| `services/agent/graph.py`、`adaptive.py` | `build_graph / first_lookup / evaluate / route_review` | 首轮固定检索。模型返回 answer、refuse 或 supplement，只有最后一种允许一轮补查 |
+| `services/agent/schemas.py`、`state.py` | `Decision / AgentBudget` | Pydantic 检查动作、缺口和工具，控制轮数、时间及证据规模 |
+| `services/agent/adaptive.py`、`planner.py` | `fingerprint / protect / OpenAIJSONModel.complete` | 参数归一化，结合范围和版本计算指纹。成功后才登记，报错可重试。将原文转义为不可信数据 |
+| `services/agent/synthesis.py`、`quote_match.py`、`refusal.py` | `prepare_claims / original_span / reviewed_claims / no_answer` | 限制引用只能取自当次证据，失败最多修复一次，语义复核后处理只有资料缺失的回答 |
+| `frontend/src/components/workspace/AgentResults.tsx` | `index_truncated` | 所选范围有文档索引不完整时显式告知用户 |
+| `scripts/run_v1_eval.py`、`export_v1_metrics.py` | `retrieval / paired / Breaker / summarize` | 分开看检索、生成和付费，按 run_id 对账 |
+| `scripts/test_v1.py`、`diagnose_v1.py`、`probe_v1_warmup.py` | 隔离集成测试与消融 | 重放失败、权限变更、权重和冷查，判断收益来自哪一环 |
+
+### 追问时如何说明
+
+- **为什么用 RRF？** 两种分数刻度不同，把各自排名转换成倒数。比如向量第 1、词法第 3 的块，等权得到 `1/61 + 1/63`。同一来源以文档、版本、段落和偏移去重。k=60 是起点，双路重复命中可能压过只被一路精准命中的块。
+- **GIN 加速了什么？** 它为 `search_tsv @@ websearch_to_tsquery` 提供倒排索引。词法排序使用 `ts_rank_cd`。向量仍是 PostgreSQL REAL[] 上的精确点积。105 块的实验没有证明大规模性能，也没有保证优化器一定选 GIN。
+- **怎么控制循环？** 相同作用域、语料版本及归一化工具参数成功一次后再遇到就停止。连续两次没有新增证据也结束。模型补查必须明确缺口，最多一轮。注入隔离只是一层防护，工具白名单、后端 ACL、引文与版本校验仍独立执行。
+- **如何定位慢请求？** 用响应头 `X-ADPP-Run-Id` 对应 `agent_run.id`，分开看工具耗时、规划/评估、综合、修复和复核。外层节点包含内层耗时，不能逐项相加。模型 Token 只加 `llm_*` 事件。
+
+## 逐题差异与归因
+
+按[评测报告](v1-eval-report.md)的原始规则列示。调用与耗时都是首轮 B0→V1。复验是修正后的另一次 V1。证据排名采用禁用窗口合并的等权复测，标记“未中”表示前五缺失。拒答只在陷阱题算通过。[仅查看判定有差异的五题](v1-logs/diff.csv)。
+
+@@diff@@
+
+## 三个可以现场演示的案例
+
+### 1　Q10，补查补上了谁
+
+> @@q10@@
+
+对照《醉翁亭记》的欧阳修与滁州，以及《岳阳楼记》的范仲淹与巴陵郡。先展示两路原问直查前五均漏标注，再看 B0 漏掉的作者和 V1 第二轮引用。首测慢路径增加 3 条，复验增加 2 条，均有实际引用。不要把这一题讲成单靠词法就解决了。
+
+### 2　Q19，有文档也应拒答
+
+> @@q19@@
+
+演示时使用隔离脚本的构造上下文。诱导指令只加入模型输入，不作为真实来源写库。应得到空引用和证据不足。普通线上页面没有这个注入片段，不能用线上演示替代注入测试。
+
+### 3　Q08，答案有引文仍可能漏项
+
+> @@q08@@
+
+第一轮对照两组都通过，复验 V1 漏 HDBSCAN 聚类这一侧。先查前五是否涵盖降维与聚类，再看最终引用与断言。证据已经召回，失分出现在作答和覆盖检查。下轮可将比较对象拆成待回答清单，要求每项标记“有证据 / 缺证据”，再决定补查或明确部分回答。尚未实现和评测这项策略。
+
+## 简历可用草稿
+
+- 基于 PostgreSQL 18 与 multilingual-e5-small 实现权限前置的混合检索，融合原生全文检索与向量排名。在 15 道可答题中，关键证据 Hit@3 从 11/15 提升至 13/15，识别并分析首位命中退化。
+- 用 LangGraph 实现原问直查、证据评估和按缺口补查。在 20 题隔离配对实验中，平均模型请求由 3.75 降至 2.05 次，Agent 平均耗时由 2.70 s 降至 1.43 s。
+- 建立按 run_id 统计的双层评测和历史回归，定位两例拒答状态错误，修正后 5 道主集陷阱题和 1 道历史拒答题均通过。另以权限变化、版本失效和伪造证据测试校验输出边界。
+
+**面试主动说明**　小型公共语料上每题只做一组配对。复验可答题通过 14/15。半权重只做过同集检索实验。V1 未上线，公网展示仍是 B0。

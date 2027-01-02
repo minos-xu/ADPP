@@ -27,6 +27,8 @@ export function positionLabel(location: DocumentLocation) {
 }
 
 function coverageText(coverage: Coverage) {
+  if (coverage.limits?.includes("index_truncated"))
+    return "当前范围内有文档只建立了部分索引，未命中时请打开原文核对后续内容。"
   if (coverage.match_mode === "literal") {
     if (coverage.exhaustive)
       return `已核对 ${coverage.scanned_documents ?? 0} 份正文快照的区分大小写字面匹配。`
@@ -48,7 +50,7 @@ function EvidenceCard({
 }) {
   const method = {
     keyword: "关键词命中",
-    semantic: "语义相关",
+    semantic: "检索命中",
     section: "原文正文块",
   }[item.retrieval_method]
   return (

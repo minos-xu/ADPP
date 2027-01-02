@@ -1,8 +1,22 @@
-# ADPP V2 · AI Document Processing Platform
+# ADPP · 多文档阅读与 Agent 搜索
+
+**V1 混合检索候选分支**，基于已运行的 V2 工作台。当前公网演示仍为上海 badcase-p0。域名 adppflow.cn 跳转至 adpplab.cn，Caddy 转发至本机 8018 的 Nginx。仓库中的独立部署示例使用 8016。此次改动仅在隔离环境评测。
+
+[实测报告](docs/v1-eval-report.md) · [面试与架构速查](docs/v1-interview-cheatsheet.md) · [上线与回滚](docs/v1-deploy-checklist.md)
+
+新检索候选仍在验证中。[复现实验](docs/v1-lab.md)或在仓库根目录运行 `python -B scripts/render_v1_report.py`，即可从本批次的匿名指标重建评测报告和面试速查。
+
+## 查询如何工作
+
+- 用户在 React 工作台选择搜索或定位。FastAPI 认证后限定文档范围，PostgreSQL 18 先按 ACL、索引状态、正文版本和模型过滤。Worker 在写入时同步生成 384 维向量和词法列。向量服务使用本机 CPU 和只读挂载的 multilingual-e5-small。
+- 问答首轮用原问直查。PG 归一化点积和 simple 全文检索按 RRF（k=60）融合，选中块在原 Segment 内扩展相邻内容。精确定位保留连续字符串匹配。
+- LangGraph 让模型先评估证据。可以直接作答、拒答，或在有明确缺口时再查一轮。答案仍经过原文归属、数字校验、受限修复、语义复核与输出前重验。每次最多 20 条摘录、8,000 字符。FastAPI 通过 X-ADPP-Run-Id 返回标识，agent_run.trace_v1_json 保存阶段、用量、脱敏参数与证据位置。
+- 发布模板默认保留 Plan-First。隔离验证时使用 `ADPP_ADAPTIVE=true`，等权 RRF 使用 `ADPP_LEXICAL_WEIGHT=1.0`。等权有首位命中退化，0.5 仅完成检索复测。请在独立集复验后再考虑切换。旧 BGE 索引不能直接用于 E5，需从原文重建。纯词法列升级只需迁移和回填。
+
 
 在同一个工作台里阅读 PDF、DOCX 和 Markdown，给原文做笔记，再让 Agent 跨文档查找证据。点击回答中的引用可以回到原文，核对页码或段落。
 
-[在线演示](https://adppflow.cn/) · [合成示例文档](docs/adpp_v2/phase6/demo_corpus/) · [发布配置](compose.release.yml)
+[在线演示](https://adpplab.cn/) · [合成示例文档](docs/adpp_v2/phase6/demo_corpus/) · [发布配置](compose.release.yml)
 
 ## 用三份文档体验工作台
 
@@ -16,13 +30,13 @@
 
 - **阅读与笔记**　React 工作台通过 FastAPI 获取文档、阅读位置与笔记。API 依据登录身份和文档权限检查访问范围。
 - **异步处理**　Redis 传递任务，Celery Worker 从共享文档卷读取原件，解析、分块并建立索引。PostgreSQL 保存文档元数据、任务、笔记和检索记录。
-- **检索与回答**　LangGraph 编排检索和回答，BGE 提供向量，兼容 OpenAI 接口的模型生成摘要和回答。API 和 Worker 共用模型预算，Redis 控制请求频率与并发。
+- **检索与回答**　LangGraph 编排检索和回答，E5 提供向量，兼容 OpenAI 接口的模型生成摘要和回答。API 和 Worker 共用模型预算，Redis 控制请求频率与并发。
 
 ## 代码导航
 
 ![工作台按职责划分的项目结构示意](img/adpp-project-structure.png)
 
-图中展示模块职责。V2 的实际入口如下，发布环境使用独立的 BGE 服务。
+图中展示历史模块职责。当前发布候选使用独立 E5 服务，以本页文字及分支代码为准。
 
 | 要看什么 | 从这里开始 |
 | --- | --- |
@@ -51,7 +65,7 @@ docker build -f "$web_context/Dockerfile.web" -t adpp-web:release "$web_context"
 
 将 [Compose 模板](deploy/release/compose.env.example)、[应用模板](deploy/release/runtime.env.example) 和 [向量服务模板](deploy/release/embedding.env.example) 复制到仓库外的私有目录，去掉文件名末尾的 `.example`。设置两个环境文件的绝对路径，保持数据库配置一致，生成独立的签名密钥和管理员密码。模型服务凭据仅写入私有运行配置。真实摘要和问答会使用模型额度。
 
-准备完整的 `BAAI/bge-small-zh-v1.5` 本地模型目录，将 `ADPP_BGE_MODEL_DIR` 指向该目录。容器通过只读挂载离线加载 512 维模型。
+准备完整的 `intfloat/multilingual-e5-small` 本地模型目录，将 `ADPP_BGE_MODEL_DIR` 指向该目录。容器通过只读挂载离线加载 384 维模型。ADPP_BGE_MODEL_DIR 沿用原有环境变量名。
 
 ```bash
 export ADPP_CONFIG=/data/adpp-release/compose.env
@@ -61,7 +75,7 @@ docker compose --env-file "$ADPP_CONFIG" -f compose.release.yml ps -a
 curl -fsS http://127.0.0.1:8016/api/v1/utils/health-check/
 ```
 
-首次启动时，`migrate` 执行 Alembic 迁移并初始化管理员，成功后退出。其余六个服务常驻。浏览器访问 [本地工作台](http://127.0.0.1:8016/)。升级已有实例前先备份数据库、文档卷和 Redis。
+首次启动时，`migrate` 执行 Alembic 迁移并初始化管理员，成功后退出。其余六个服务常驻。浏览器访问 [本地工作台](http://127.0.0.1:8016/)。升级已有实例前先备份数据库、文档卷和 Redis，并按[发布清单](docs/v1-deploy-checklist.md)回填既有 Chunk 的词法索引。
 
 ## 许可证与来源
 

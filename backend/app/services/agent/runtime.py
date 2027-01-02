@@ -36,6 +36,33 @@ class AgentExecution:
     versions: tuple[tuple[UUID, str | None], ...] = ()
 
 
+class MeasuredModel:
+    def __init__(self, model, trace, adaptive):
+        self.model = model
+        self.trace = trace
+        self.transport = getattr(model, "model", model)
+        if hasattr(self.transport, "client"):
+            self.transport.isolate = adaptive
+        self.context = None
+
+    async def complete(self, purpose, data, *, timeout):
+        ctx = self.context
+        with self.trace.span(
+            "llm_" + purpose,
+            ctx.round_number,
+            ctx.attempts,
+            len(data.get("evidence", [])),
+        ) as span:
+            try:
+                return await self.model.complete(purpose, data, timeout=timeout)
+            finally:
+                usage = getattr(self.transport, "last_usage", None)
+                span.details = {
+                    key: getattr(usage, key, None)
+                    for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                }
+
+
 class DocumentAgent:
     def __init__(
         self,
@@ -44,16 +71,20 @@ class DocumentAgent:
         *,
         budget: AgentBudget = AgentBudget(),
         synthesis: bool = False,
+        adaptive: bool = False,
     ) -> None:
         self.tools = tools
         self.model = model
         self.budget = budget
         self.synthesis = synthesis
-        self.graph = build_graph()
+        self.adaptive = adaptive
+        self.graph = build_graph(adaptive=adaptive)
 
-    async def run(self, actor_id: UUID, request: AgentRequest) -> AgentExecution:
+    async def run(
+        self, actor_id: UUID, request: AgentRequest, *, run_id: UUID | None = None
+    ) -> AgentExecution:
         start = monotonic()
-        run_id = uuid4()
+        run_id = run_id or uuid4()
         trace = RunTrace(run_id, request.mode)
         state = initial_state(run_id, request.mode, request.query)
         scope: AuthorizedScope | None = None
@@ -71,15 +102,22 @@ class DocumentAgent:
                     )
                 if scope.eligible_count > len(scope.ids):
                     state["limits"].add("scope_document_limit")
+                if self.adaptive and await bounded_io(
+                    lambda: self.tools.index_incomplete(scope), self.budget.tool_seconds
+                ):
+                    state["limits"].add("index_truncated")
+                meter = MeasuredModel(self.model, trace, self.adaptive)
                 context = RunContext(
                     scope,
                     self.tools,
-                    self.model,
+                    meter,
                     self.budget,
                     trace,
                     start + self.budget.total_seconds,
                     synthesis=self.synthesis,
+                    adaptive=self.adaptive,
                 )
+                meter.context = context
                 if request.match_mode == "literal":
                     context.attempts = 1
                     with trace.span(
@@ -209,6 +247,23 @@ class DocumentAgent:
             item["citation"].location.document_id: item["revision"]
             for item in state["evidence"]
         }
+        with trace.span(
+            "result",
+            state["retrieval_round"],
+            result.tool_call_count,
+            len(state["evidence"]),
+        ) as span:
+            span.error = error
+            span.details = {
+                "status": status,
+                "path": context.path if context else "none",
+                "evidence_chars": sum(
+                    len(x["citation"].excerpt) for x in state["evidence"]
+                ),
+                "new_after_first": len(state["evidence"]) - context.first_count
+                if context and context.path == "slow"
+                else 0,
+            }
         return AgentExecution(
             result=result,
             trace=tuple(trace.events),
